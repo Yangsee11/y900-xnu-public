@@ -340,27 +340,50 @@ io_trace(void *c, enum dwc3_trace e, uint32_t a, uint32_t b)
 	trace_ev = (uint32_t)e; trace_a = a; trace_b = b;
 }
 
-/* Read-only SMMUv2 check (port of EldenUfsIdentity.h); no SMMU writes. */
+/* The planner and both read-only checks use the same architectural window. */
+struct ap_geometry {
+	uint32_t groups, banks, stage2, pages, cr0, id0, id1, id2;
+};
+
 static const char *
-smmu_identity(uint64_t dma, uint64_t bytes)
+ap_geometry_read(uint64_t dma, uint64_t bytes, struct ap_geometry *g)
 {
 	static const uint32_t widths[] = { 32, 36, 40, 42, 44, 48 };
 	uint32_t cr0 = rd(smmu, 0), id0 = rd(smmu, 0x20), id1 = rd(smmu, 0x24), id2 = rd(smmu, 0x28);
 	uint32_t streams = id0 & 255, banks = id1 & 255, stage2 = (id1 >> 16) & 255;
 	uint32_t pages = 1u << (((id1 >> 28) & 7) + 1), ias = id2 & 15, oas = (id2 >> 4) & 15;
-	uint32_t smr = 0, slot = 0, matches = 0, s2cr, type, bank;
-	if ((cr0 & 9) || (id0 & 0x48000000u) != 0x48000000u || !(id2 & 0x1000) || (id1 & 0x80000000u) ||
+	if ((cr0 & 9) || id0 == UINT32_MAX || (id0 & 0x48000000u) != 0x48000000u || !(id2 & 0x1000) || (id1 & 0x80000000u) ||
 	    !streams || !banks || banks > pages || stage2 > banks || pages * 8192u > ELDEN_USB_SMMU_BYTES) {
 		mj_usb.guard = 1;
 		return "smmu-id";
 	}
-	if (ias > 5 || oas > 5 || dma + bytes > (1ULL << widths[ias]) || dma + bytes > (1ULL << widths[oas])) {
+	if (!bytes || dma + bytes < dma || ias > 5 || oas > 5 ||
+	    dma + bytes > (1ULL << widths[ias]) || dma + bytes > (1ULL << widths[oas])) {
 		mj_usb.guard = 2;
 		return "smmu-width";
 	}
-	for (uint32_t i = 0; i < streams; i++) {
-		uint32_t v = rd(smmu, 0x800 + 4 * i), mask = (v >> 16) & 0x7fff;
-		if ((v & 0x80000000u) && !(((v ^ ELDEN_USB_SID) & 0xffff) & ~mask)) {
+	*g = (struct ap_geometry){streams > 128 ? 128 : streams, banks, stage2, pages, cr0, id0, id1, id2};
+	return NULL;
+}
+
+static int
+ap_covers(uint32_t v)
+{
+	/* A malformed reserved bit must never turn an overlap into a free SID. */
+	return (v & 0x80000000u) && !((v ^ ELDEN_USB_SID) & 0x7fffu & ~(v >> 16));
+}
+
+/* Read-only identity check, including every subsequent DMA handoff. */
+static const char *
+smmu_identity(uint64_t dma, uint64_t bytes)
+{
+	struct ap_geometry g;
+	const char *err = ap_geometry_read(dma, bytes, &g);
+	if (err) return err;
+	uint32_t smr = 0, slot = 0, matches = 0, s2cr, type, bank;
+	for (uint32_t i = 0; i < g.groups; i++) {
+		uint32_t v = rd(smmu, 0x800 + 4 * i);
+		if (ap_covers(v)) {
 			matches++; slot = i; smr = v;
 		}
 	}
@@ -374,9 +397,9 @@ smmu_identity(uint64_t dma, uint64_t bytes)
 		return NULL;    /* bypass */
 	}
 	bank = s2cr & 255;
-	if (type != 0 || bank >= banks || bank < stage2 ||
+	if (type != 0 || bank >= g.banks || bank < g.stage2 ||
 	    ((rd(smmu, 0x1000 + 4 * bank) >> 16) & 3) != 1 || !(rd(smmu, 0x1800 + 4 * bank) & 1) ||
-	    (rd(smmu, (pages + bank) * 4096) & 1)) {
+	    (rd(smmu, (g.pages + bank) * 4096) & 1)) {
 		mj_usb.guard = 4;
 		return "smmu-bank";
 	}
@@ -498,7 +521,7 @@ am_fifos(void)
 }
 
 /* Freeze the exact current SID and bank settings for the duration of
- * late takeover. smmu_identity remains authoritative, no stream repair.
+ * late takeover. All checks after initial planning are read only.
  * Never scan Qualcomm non-architectural groups above 128. */
 static uint32_t am_sid[7];
 static uint64_t am_dma;
@@ -508,7 +531,8 @@ am_stream(unsigned pin)
 {
 	if (!smmu || !dma_phys) return 0;
 	uint32_t groups = rd(smmu, 0x20) & 255u, id1 = rd(smmu, 0x24);
-	if (!groups || groups > 128 || smmu_identity(dma_phys, DWC3_DMA_BYTES)) return 0;
+	if (groups > 128) groups = 128;
+	if (!groups || smmu_identity(dma_phys, DWC3_DMA_BYTES)) return 0;
 	uint32_t i = 0, smr = 0;
 	for (; i < groups; ++i) {
 		smr = rd(smmu, 0x800 + 4*i);
@@ -656,7 +680,7 @@ mj_check_clocks(void)
 }
 
 static const char *
-mj_dma(void)
+mj_dma_map(void)
 {
 	dma_phys = ml_static_vtop((vm_offset_t)dma_buf);
 	if (!dma_phys || (dma_phys & 4095u) || dma_phys > (1ULL << 36) - DWC3_DMA_BYTES) {
@@ -674,7 +698,14 @@ mj_dma(void)
 		mj_usb.guard = 7;
 		return "smmu-map";
 	}
-	return smmu_identity(dma_phys, DWC3_DMA_BYTES);
+	return NULL;
+}
+
+static const char *
+mj_dma(void)
+{
+	const char *err = mj_dma_map();
+	return err ? err : smmu_identity(dma_phys, DWC3_DMA_BYTES);
 }
 
 static const char *
@@ -914,7 +945,6 @@ an_print(void)
 		printf("Y9C2 i=%u valid=%x id=%x ctl=%x sts=%x role=%u cmd=%x state=%x tx=%x/%x/%x rx=%x qs=%x/%x/%x\n",
 		    i, d->valid, d->id, d->ctl, d->sts, d->mode, d->cmd, d->state, d->tx0, d->tx1, d->tx2, d->rx, d->q0, d->qsel, d->qend);
 	}
-	an_report = 0;
 }
 
 static int
@@ -1325,6 +1355,150 @@ ao_utmi(void)
 	return 0;
 }
 
+/* Only the single late cold attempt may publish a previously absent SID.
+ * Based on PianoDwc3/SmmuStream.h (see LICENSE.PianoDwc3). Never redirect
+ * a populated entry. Keep the initial match count and the final readbacks. */
+enum {
+	AP_INPUT, AP_REUSE, AP_INSTALL, AP_CONFLICT, AP_NOT_COLD, AP_NO_SLOT,
+	AP_NO_BANK, AP_CHANGED, AP_CB, AP_S2CR, AP_SMR, AP_TIMEOUT, AP_VERIFY
+};
+#define AP_NONE 255u
+static struct {
+	uint32_t matches, slot, bank, smr, s2cr, action;
+} ap_log;
+
+static int
+ap_cold(void)
+{
+	return y9_attempted && !am_bound && !y9_late_init && mj_usb.step == 12 &&
+	    an_ok() && y9_safe() && !an_regs[0].bcr && !rd(gcc, 0) &&
+	    an_regs[0].g == 0x0222f801u && rd(gcc, ELDEN_USB_GDSCR) == an_regs[0].g &&
+	    an_regs[0].c == 0x04088000u && rd(gcc, MJ_CFG_GDSC) == an_regs[0].c;
+}
+
+static int
+ap_unchanged(const struct ap_geometry *g)
+{
+	return ap_cold() && rd(smmu, 0) == g->cr0 && rd(smmu, 0x20) == g->id0 &&
+	    rd(smmu, 0x24) == g->id1 && rd(smmu, 0x28) == g->id2;
+}
+
+/* Recheck ownership at each boundary. Include translation S2CRs even
+ * before VALID is set, in case another driver is staging an entry. */
+static int
+ap_exclusive(const struct ap_geometry *g, unsigned published)
+{
+	if (!ap_unchanged(g)) return 0;
+	for (unsigned i = 0; i < g->groups; ++i) {
+		uint32_t v = rd(smmu, 0x800 + 4*i), c = rd(smmu, 0xc00 + 4*i);
+		if ((v & MJ_HIGH) && c == UINT32_MAX) return 0;
+		if (i == ap_log.slot) {
+			if (!!(v & MJ_HIGH) != published || v != ap_log.smr || c != ap_log.s2cr) return 0;
+		} else if (ap_covers(v) || (c & 0x300ffu) == ap_log.bank) return 0;
+	}
+	return ap_unchanged(g) && !(rd(smmu, 0x74) & 1u) &&
+	    rd(smmu, 0x800 + 4*ap_log.slot) == ap_log.smr &&
+	    rd(smmu, 0xc00 + 4*ap_log.slot) == ap_log.s2cr;
+}
+
+static unsigned
+ap_install(const struct ap_geometry *g, const uint64_t used[2])
+{
+	if (!ap_cold()) return AP_NOT_COLD;
+	if (ap_log.slot == AP_NONE) return AP_NO_SLOT;
+	/* Leave the top bank for UFS. Do not use a stage-2-only bank. */
+	for (unsigned b = g->banks - 1; b > g->stage2; ) {
+		--b;
+		if ((used[b / 64] >> (b % 64)) & 1u) continue;
+		if (rd(smmu, (g->pages + b) * 4096u) & 1u) continue;
+		ap_log.bank = b;
+		break;
+	}
+	if (ap_log.bank == AP_NONE) return AP_NO_BANK;
+	const unsigned bank = ap_log.bank, cb = (g->pages + bank) * 4096u;
+	const unsigned va = 0x1800 + 4*bank, attr = 0x1000 + 4*bank;
+	const unsigned route = 0xc00 + 4*ap_log.slot, match = 0x800 + 4*ap_log.slot;
+	const uint32_t ctl = rd(smmu, cb), prev_va = rd(smmu, va), prev_attr = rd(smmu, attr);
+	if ((ctl & 1u) || prev_va == UINT32_MAX || prev_attr == UINT32_MAX) return AP_CHANGED;
+	spin_us(20);
+	if (!ap_exclusive(g, 0) || rd(smmu, cb) != ctl || rd(smmu, va) != prev_va ||
+	    rd(smmu, attr) != prev_attr) return AP_CHANGED;
+	wr(smmu, cb, 0u);
+	if (!ap_exclusive(g, 0) || (rd(smmu, cb) & 1u) || rd(smmu, va) != prev_va ||
+	    rd(smmu, attr) != prev_attr) return AP_CB;
+	wr(smmu, va, 1u);
+	if (!ap_exclusive(g, 0) || rd(smmu, va) != 1u || rd(smmu, attr) != prev_attr ||
+	    (rd(smmu, cb) & 1u)) return AP_CB;
+	wr(smmu, attr, 0x10000u);
+	if (!ap_exclusive(g, 0) || (rd(smmu, cb) & 1u) || rd(smmu, va) != 1u ||
+	    rd(smmu, attr) != 0x10000u || rd(smmu, match) != ap_log.smr ||
+	    rd(smmu, route) != ap_log.s2cr) return AP_CB;
+	wr(smmu, route, bank);
+	ap_log.s2cr = rd(smmu, route);
+	if ((ap_log.s2cr & 0x300ffu) != bank || !ap_exclusive(g, 0) ||
+	    (rd(smmu, cb) & 1u) || rd(smmu, va) != 1u ||
+	    rd(smmu, attr) != 0x10000u || rd(smmu, route) != ap_log.s2cr ||
+	    rd(smmu, match) != ap_log.smr) return AP_S2CR;
+	wr(smmu, match, MJ_HIGH | ELDEN_USB_SID);
+	ap_log.smr = rd(smmu, match);
+	if (ap_log.smr != (MJ_HIGH | ELDEN_USB_SID) || !ap_unchanged(g) ||
+	    rd(smmu, route) != ap_log.s2cr) return AP_SMR;
+	wr(smmu, 0x68, UINT32_MAX);
+	wr(smmu, 0x70, UINT32_MAX);
+	for (unsigned n = 0; ; ++n) {
+		if (!(rd(smmu, 0x74) & 1u)) break;
+		if (n == 10000u || !ap_cold()) return AP_TIMEOUT;
+		spin_us(10);
+	}
+	if (!ap_exclusive(g, 1) || (rd(smmu, cb) & 1u) || rd(smmu, va) != 1u ||
+	    rd(smmu, attr) != 0x10000u) return AP_VERIFY;
+	return AP_INSTALL;
+}
+
+static int
+ap_stream(unsigned inherited)
+{
+	struct ap_geometry g;
+	uint64_t used[2] = {0, 0};
+	ap_log.slot = ap_log.bank = AP_NONE;
+	if (mj_dma_map() || ap_geometry_read(dma_phys, DWC3_DMA_BYTES, &g)) return 0;
+	for (unsigned i = 0; i < g.groups; ++i) {
+		const uint32_t v = rd(smmu, 0x800 + 4*i), c = rd(smmu, 0xc00 + 4*i);
+		unsigned b = c & 255u;
+		if (!(c & 0x30000u) && b < g.banks) used[b / 64] |= 1ull << (b % 64);
+		if (ap_covers(v)) {
+			++ap_log.matches;
+			ap_log.slot = i; ap_log.smr = v; ap_log.s2cr = c;
+			ap_log.bank = !(c & 0x30000u) ? b : AP_NONE;
+		} else if (!v && (c == 0 || c == 0x10000u || c == 0x20000u) && ap_log.slot == AP_NONE) {
+			/* A non-default route or residual match can be a staged owner. */
+			ap_log.slot = i; ap_log.smr = v; ap_log.s2cr = c;
+		}
+	}
+	if (ap_log.matches) {
+		if (ap_log.matches != 1 || ap_log.smr != (MJ_HIGH | ELDEN_USB_SID)) {
+			ap_log.action = AP_CONFLICT;
+			mj_usb.guard = 3;
+			return 0;
+		}
+		ap_log.action = AP_REUSE;
+	} else {
+		ap_log.action = inherited ? AP_NOT_COLD : ap_install(&g, used);
+		if (ap_log.action != AP_INSTALL) {
+			mj_usb.guard = (ap_log.action == AP_NO_BANK || ap_log.action == AP_CB) ? 4 : 3;
+			return 0;
+		}
+	}
+	if (!an_ok() || !y9_safe() || smmu_identity(dma_phys, DWC3_DMA_BYTES) ||
+	    !am_stream(1) || am_sid[0] != ap_log.slot || am_sid[1] != ap_log.smr ||
+	    am_sid[2] != ap_log.s2cr || am_sid[6] != g.id1) {
+		ap_log.action = AP_VERIFY;
+		if (!mj_usb.guard) mj_usb.guard = 4;
+		return 0;
+	}
+	return 1;
+}
+
 static int
 an_c12(unsigned inherited)
 {
@@ -1333,7 +1507,7 @@ an_c12(unsigned inherited)
 	if (!an_eud) return 142;
 	an_sample(0);
 	if (!an_ok() || !y9_safe()) return 143;
-	if (mj_dma() || !am_stream(1)) return 64;
+	if (!ap_stream(inherited)) return 64;
 	if (inherited) {
 		/* No retune, PHY write or reset on a live external handoff. */
 		int err = am_sources(1, 1);
@@ -1574,7 +1748,6 @@ static void
 an_phy_report(void)
 {
 	if (!an_p.started || in_reset || reset_once || panic_once) return;
-	an_p.started=0;
 	printf("Y9RAIL mask=%x rail=%u rc=%d step=%u tcs=%x\n",
 	    an_p.mask,an_p.rail,an_p.rc,an_p.step,an_p.tcs);
 	printf("Y9PHY apid=%x st=%x en=%x fe=%x fv=%x ix=%u por=%x common=%x hs=%x ov=%x\n",
@@ -1611,6 +1784,21 @@ y9_recover(unsigned elapsed)
 	}
 }
 
+/* The USB worker is the only reader and writer of the cached boot rows.
+ * Keep both snapshots for the 120 s report, without resampling any MMIO. */
+static unsigned ap_printed;
+static void
+ap_report(unsigned replay)
+{
+	unsigned bit = 1u << replay;
+	if (!an_report || (ap_printed & bit) || in_reset || reset_once || panic_once) return;
+	ap_printed |= bit;
+	printf("Y9SMMU matches=%u slot=%u bank=%u smr=%x s2cr=%x action=%u\n",
+	    ap_log.matches, ap_log.slot, ap_log.bank, ap_log.smr, ap_log.s2cr, ap_log.action);
+	an_print();
+	an_phy_report();
+}
+
 /* Run from the thread, never from the console, panic path or a USB callback.
  * Scan the fixed process names only once display submissions have started. */
 static void
@@ -1629,8 +1817,7 @@ y9_tick(unsigned elapsed)
 	y9_recover(elapsed);
 	unsigned step = mj_usb.step, guard = mj_usb.guard, live = active;
 	unlock(&dev_lock);
-	an_print();
-	an_phy_report();
+	ap_report(0);
 	if (elapsed <= 600 || live) {
 		printf("Y9LINK n=%u t=%u s=%u guard=%u wake=%u en=%x left=%x live=%u ui=%u seen=%u drops=%u copies=%u flips=%u\n",
 		    ++y9_seq, elapsed, step, guard, y9_attempted, y9_owned, y9_after, live,
@@ -1778,6 +1965,7 @@ tb322fc_usb_early_init(void)
 static void
 mj_report(unsigned age)
 {
+	if (age == 120u) ap_report(1);
 	struct dwc3_snapshot s;
 	memset(&s, 0, sizeof(s));
 	if (active) {

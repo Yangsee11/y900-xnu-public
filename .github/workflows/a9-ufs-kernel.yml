@@ -1,4 +1,4 @@
-name: Mojito revAO A830 kernel
+name: Mojito revAP A830 kernel
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mojito-revao-ncm
+  group: mojito-revap-ncm
   cancel-in-progress: false
 
 env:
@@ -77,7 +77,7 @@ jobs:
           d129d74b92ab088f2c6d531d180897ad9640a90afaa635c3bfc1b4ce4bfd5e92  package/Tb322fcUsbCdc/Dwc3.h
           c3b5bc2960852a3a6e3c7cae1f52486e21fd6115e925a3353e10214792ce88fb  package/Tb322fcUsbCdc/LICENSE.PianoDwc3
           c8fd216349b829f9a92408850fa50995f20b2660a5eaaac91c3af337b5786703  package/Tb322fcUsbCdc/Y9Net.c
-          042c19f53f06394cbdd80dc3a008b0243eea576eb7e752bbb810d4917c6205c5  package/Tb322fcUsbCdc/tb322fc_usb_console.c
+          97ff201df01ecad9ea155bb0977a17c9e3f266d4a80f4eced7f94f51e634d96d  package/Tb322fcUsbCdc/tb322fc_usb_console.c
           e125757718458df8a608a82f037be4d7f022874395fd0fc66793dd1f1d01b224  scripts/build-tb322fc-usb-cdc.py
           25c2fce3a2cfcdf862fc7131a3980b8e418b6253cd52fc7c8ae36b844e2c10e1  patches/xnu/core/0015-tb322fc-panic-diagnostics.patch
           5e7bb84181bf046587e2e2341cf1ce801f751135b254bb14f92d08f55f96b832  patches/xnu/core/series
@@ -184,7 +184,7 @@ jobs:
       - name: Require a new native link and both board drivers
         run: |
           set -euo pipefail
-          OUT="$RUNNER_TEMP/revao-result"
+          OUT="$RUNNER_TEMP/revap-result"
           TREE=".work/UniXNU/out/mojito/macos-27.3-26C5035r/mojito_macos/tree"
           KERNEL="$TREE/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf"
           mkdir "$OUT"
@@ -207,7 +207,7 @@ jobs:
           actual = kernel.read_bytes()
           archives = {p.name: digest(p) for p in sorted((out / "archives").glob("*.a"))}
           require(list(archives) == ["libArmCpu.a", "libTb322fcGopDisplay.a", "libTb322fcMacos27Services.a", "libTb322fcSourceStorage.a", "libTb322fcUsbCdc.a"], "unexpected library set")
-          require(digest(kernel) != "306d91016b6c5b656056846c5ee76e7b10bd6b1789b49aa24ae43391758ed0a7", "old kernel")
+          require(digest(kernel) != "18c3a247965c49e41ca0424abd8701c06b1d874560ae8765626051aa15b3d2f0", "old kernel")
           require(json.loads((out / "native.macho.crypto-hmac.json").read_bytes())["kernel_sha256"] == digest(kernel), "stale receipt")
           report = json.loads((out / "logs/build-report.json").read_bytes())
           abi = Path("scripts/legacy-display-26C5035r.json")
@@ -218,10 +218,10 @@ jobs:
           for name, markers in {
               "libTb322fcGopDisplay.a": [b"y9t\0", b"Y9T info ms=", b"Y9T rgb ms=", b"Y9T send ms=", b"Y9V coverage frame=", b"MojitoDiag", b"v=2 ms="],
               "libTb322fcMacos27Services.a": [b"Y9V KMD rc=", b"Y9V GPU rc=", b"Y9V graphics choice=", b"firmware/gen80000_zap.mbn", b"NativeAdrenoGpuPublished", b"NativeAdrenoMetalDevice", b"AGXAccelerator", b"Y9 NVT ready", b"Mojito Touch Pointer", b"_mojito_touch_start", b"Y9 NVT display gate passed", b"_tb522fu_desktop_running", b"_tb522fu_touch_note", b"TB322FC HidDevice: init failed"],
-              "libTb322fcUsbCdc.a": [b"mjuc\0", b"Y9USB t=", b"Y9USB s=", b"Y9LINK ", b"Y9NCM t=", b"_tb522fu_ncm_service", b"Y9C1 i=", b"Y9RCG i=", b"Y9C2 i=", b"qs=%x/%x/%x", b"usb-session-readback", b"Y9RAIL mask=", b"Y9PHY apid=", b"usb-not-idle\0", b"usb-disabled\0", b"_tb322fc_diag_begin", b"_tb322fc_diag_putc", b"_tb322fc_diag_bindfs", b"_tb522fu_diag_early", b"_tb522fu_touch_phase", b"_tb522fu_exception_location", b"_tb522fu_touch_note"]
+              "libTb322fcUsbCdc.a": [b"mjuc\0", b"Y9USB t=", b"Y9USB s=", b"Y9LINK ", b"Y9NCM t=", b"_tb522fu_ncm_service", b"Y9SMMU matches=", b"Y9C1 i=", b"Y9RCG i=", b"Y9C2 i=", b"qs=%x/%x/%x", b"usb-session-readback", b"Y9RAIL mask=", b"Y9PHY apid=", b"usb-not-idle\0", b"usb-disabled\0", b"_tb322fc_diag_begin", b"_tb322fc_diag_putc", b"_tb322fc_diag_bindfs", b"_tb522fu_diag_early", b"_tb522fu_touch_phase", b"_tb522fu_exception_location", b"_tb522fu_touch_note"]
           }.items():
               data = (out / "archives" / name).read_bytes()
-              require(all(v in data and v in actual for v in markers), "missing revAO markers in " + name)
+              require(all(v in data and v in actual for v in markers), "missing revAP markers in " + name)
           summary = {
               "board": "mojito", "model": "TB522FU", "stage": "A9-UFS-MojitoA830",
               "build_revision": os.environ["GITHUB_SHA"],
@@ -234,7 +234,7 @@ jobs:
           require(not any(p.is_symlink() for p in nodes) and all(p.is_file() or p.is_dir() for p in nodes), "links or special files")
           require({p.relative_to(out).as_posix() for p in nodes if p.is_file()} == expected and len(expected) == 9, "unexpected artifact files")
           require(sum(f.stat().st_size for f in nodes if f.is_file()) < 80*1024*1024, "artifact too large")
-          print("Verified revAO native link", len(actual), digest(kernel))
+          print("Verified revAP native link", len(actual), digest(kernel))
           PY
       - name: Seal the validated output to the local recipient
         env:
@@ -250,7 +250,7 @@ jobs:
           if not cert.startswith(b'-----BEGIN CERTIFICATE-----') or len(cert) > 4096:
               raise SystemExit('Missing build recipient certificate')
           Path('recipient.pem').write_bytes(cert)
-          root = Path('revao-result')
+          root = Path('revap-result')
           files = sorted(p for p in root.rglob('*') if p.is_file())
           if len(files) != 9 or any(p.is_symlink() for p in files):
               raise SystemExit('Unexpected output set')
@@ -264,7 +264,7 @@ jobs:
       - name: Upload only the sealed result
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: mojito-revao-sealed-${{ github.run_id }}-${{ github.run_attempt }}
+          name: mojito-revap-sealed-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/kernel.p7m
           if-no-files-found: error
           retention-days: 1
