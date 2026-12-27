@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: BSD-3-Clause
+//
+// Lenovo Legion Tab Y900 13 (TB522FU / mojito, SM8750P, 16 GB RAM)
+// device tree for UniXNU macOS 27.3 (26C5035r) Stage-2 UFS bring-up.
+
+/dts-v1/;
+/include/ "sm8750.dtsi"
+
+/ {
+	model = "Lenovo Legion Tab Y900 13 (TB522FU)";
+	compatible = "lenovo,mojito", "qcom,sm8750";
+
+	memory@8c0000000 {
+		device_type = "memory";
+		reg = <0x8 0xc0000000 0x3 0x40000000>;
+	};
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		framebuffer@fc800000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0xfc800000 0x0 0x02b00000>;
+			width = <3840>;
+			height = <2560>;
+			stride = <(3840 * 4)>;
+			format = "a8r8g8b8";
+		};
+	};
+};
+
+&ufs_mem_hc {
+	status = "okay";
+};
+
+&ufs_mem_phy {
+	status = "okay";
+};

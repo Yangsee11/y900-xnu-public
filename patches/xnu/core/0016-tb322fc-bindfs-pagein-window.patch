@@ -1,0 +1,198 @@
+Subject: [PATCH] tb322fc: bound bindfs page-in mappings on KERN_NO_SPACE
+
+diff --git a/bsd/miscfs/bindfs/bind_vnops.c b/bsd/miscfs/bindfs/bind_vnops.c
+--- a/bsd/miscfs/bindfs/bind_vnops.c
++++ b/bsd/miscfs/bindfs/bind_vnops.c
+@@ -78,6 +78,11 @@
+ #include <sys/ubc.h>
+ #include <sys/types.h>
+ #include <sys/dirent.h>
++
++#if defined(XNU_TB322FC_USB_CDC) && XNU_TB322FC_USB_CDC
++#include <vm/vm_pageout_xnu.h>
++#include <vm/vm_ubc.h>
++#endif
+ 
+ #include "bindfs.h"
+ 
+@@ -498,6 +503,93 @@
+ 	return error;
+ }
+ 
++#if defined(XNU_TB322FC_USB_CDC) && XNU_TB322FC_USB_CDC
++extern void tb322fc_diag_bindfs(unsigned int phase, unsigned int kr, unsigned int bytes);
++
++/* Retry only a failed whole-UPL KERN_NO_SPACE. The original UPL still
++ * owns its shadow, but the failed attempt owns no mapping. No extra
++ * UPL reference, allocation, wait or commit is needed here. */
++static int
++bindfs_pagein_window(struct vnop_pagein_args *ap, vnode_t lvp, uio_t auio,
++    upl_size_t total, user_ssize_t *remaining)
++{
++	upl_t upl = ap->a_pl;
++	upl_offset_t start = ap->a_pl_offset;
++	size_t size = ap->a_size, step;
++
++	if (total <= PAGE_SIZE) {
++		tb322fc_diag_bindfs(2, KERN_NO_SPACE, total);
++		return ENOMEM;
++	}
++	/* Vector mappings ignore the requested range. The caller already
++	 * checked the v1 request before taking ownership of its pages. */
++	if (vector_upl_is_valid(upl)) {
++		return ENOMEM;
++	}
++	step = size < total ? size : PAGE_SIZE;
++	for (size_t done = 0; done < size; done += step) {
++		vm_offset_t addr;
++		vm_offset_t off = start + done;
++		int error = 0;
++		kern_return_t kr;
++
++		/* vm_upl_map_range already includes the requested UPL offset. */
++		kr = ubc_upl_map_range(upl, off, step, VM_PROT_DEFAULT, &addr);
++		if (kr == KERN_NO_SPACE && step > PAGE_SIZE) {
++			step = PAGE_SIZE;
++			kr = ubc_upl_map_range(upl, off, step, VM_PROT_DEFAULT, &addr);
++		}
++		if (kr != KERN_SUCCESS) {
++			tb322fc_diag_bindfs(2, (unsigned int)kr, (unsigned int)step);
++			if (kr == KERN_NO_SPACE || kr == KERN_RESOURCE_SHORTAGE) {
++				return ENOMEM;
++			}
++			/* A foreign mapping is not ours to remove or abort. */
++			panic("bindfs_pagein: ubc_upl_map_range() failed with (%d)", kr);
++		}
++
++		if (*remaining) {
++			/* A prior short read ended the transfer. Preserve zero-fill
++			 * semantics even when the caller owns the final commit. */
++			bzero((void *)(uintptr_t)addr, step);
++			*remaining += (user_ssize_t)step;
++		} else {
++			uio_reset(auio, ap->a_f_offset + (off_t)done, UIO_SYSSPACE, UIO_READ);
++			error = uio_addiov(auio, (user_addr_t)addr, step);
++			if (!error) {
++				if (!done) {
++					off_t lower = ubc_getsize(lvp);
++					if (lower != ubc_getsize(ap->a_vp)) {
++						(void)ubc_setsize(ap->a_vp, lower);
++					}
++				}
++				error = VNOP_READ(lvp, auio,
++				    (ap->a_flags & UPL_IOSYNC) ? IO_SYNC : 0, ap->a_context);
++				*remaining = uio_resid(auio);
++				if (*remaining < 0 || *remaining > (user_ssize_t)step) {
++					if (!error) {
++						error = EIO;
++					}
++				} else if (*remaining) {
++					bzero((void *)(uintptr_t)(addr + step - (size_t)*remaining),
++					    (size_t)*remaining);
++				}
++			}
++		}
++		kr = ubc_upl_unmap_range(upl, off, step);
++		if (kr != KERN_SUCCESS) {
++			tb322fc_diag_bindfs(3, (unsigned int)kr, (unsigned int)step);
++			panic("bindfs_pagein: ubc_upl_unmap_range() failed with (%d)", kr);
++		}
++		if (error) {
++			return error;
++		}
++	}
++	tb322fc_diag_bindfs(4, KERN_NO_SPACE, (unsigned int)step);
++	return 0;
++}
++#endif
++
+ /* relies on v1 paging */
+ static int
+ bindfs_pagein(struct vnop_pagein_args * ap)
+@@ -513,6 +605,31 @@
+ 	if (vnode_vtype(vp) != VREG) {
+ 		return ENOTSUP;
+ 	}
++
++#if defined(XNU_TB322FC_USB_CDC) && XNU_TB322FC_USB_CDC
++	/* An invalid UPL slice cannot safely be completed or aborted.
++	 * Reject it before any access or narrowing of the requested size. */
++	if (ap->a_pl == NULL || !ap->a_size || ap->a_size > MAX_UPL_SIZE_BYTES ||
++	    ((ap->a_size | ap->a_pl_offset) & PAGE_MASK)) {
++		return EINVAL;
++	}
++	upl_size_t total = vector_upl_get_size(ap->a_pl);
++	if (ap->a_pl_offset > total || ap->a_size > total - ap->a_pl_offset ||
++	    (!vector_upl_is_valid(ap->a_pl) && upl_get_data_offset(ap->a_pl))) {
++		return EINVAL;
++	}
++	/* The UPL slice is valid here. A bad file offset is an I/O error
++	 * for that slice and has the normal page-in ownership rules. */
++	off_t end;
++	if (ap->a_f_offset < 0 || (ap->a_f_offset & PAGE_MASK) ||
++	    __builtin_add_overflow(ap->a_f_offset, (off_t)ap->a_size, &end)) {
++		if (!(ap->a_flags & UPL_NOCOMMIT)) {
++			ubc_upl_abort_range(ap->a_pl, ap->a_pl_offset, (upl_size_t)ap->a_size,
++			    UPL_ABORT_ERROR | UPL_ABORT_FREE_ON_EMPTY);
++		}
++		return EINVAL;
++	}
++#endif
+ 
+ 	/*
+ 	 * Ask VM/UBC/VFS to do our bidding
+@@ -534,6 +651,13 @@
+ 
+ 		kret = ubc_upl_map(upl, &ioaddr);
+ 		if (KERN_SUCCESS != kret) {
++#if defined(XNU_TB322FC_USB_CDC) && XNU_TB322FC_USB_CDC
++			tb322fc_diag_bindfs(1, (unsigned int)kret, total);
++			if (kret == KERN_NO_SPACE) {
++				error = bindfs_pagein_window(ap, lvp, auio, total, &bytes_remaining);
++				goto free_uio;
++			}
++#endif
+ 			panic("bindfs_pagein: ubc_upl_map() failed with (%d)", kret);
+ 		}
+ 
+@@ -552,6 +676,11 @@
+ 		error = VNOP_READ(lvp, auio, ((ap->a_flags & UPL_IOSYNC) ? IO_SYNC : 0), ap->a_context);
+ 
+ 		bytes_remaining = uio_resid(auio);
++#if defined(XNU_TB322FC_USB_CDC) && XNU_TB322FC_USB_CDC
++		if (!error && (bytes_remaining < 0 || bytes_remaining > (user_ssize_t)ap->a_size)) {
++			error = EIO;
++		}
++#endif
+ 		if (bytes_remaining > 0 && bytes_remaining <= (user_ssize_t)ap->a_size) {
+ 			/* zero bytes that weren't read in to the upl */
+ 			bzero((void*)((uintptr_t)(ioaddr + ap->a_size - bytes_remaining)), (size_t) bytes_remaining);
+@@ -560,14 +689,28 @@
+ exit:
+ 		kret = ubc_upl_unmap(upl);
+ 		if (KERN_SUCCESS != kret) {
++#if defined(XNU_TB322FC_USB_CDC) && XNU_TB322FC_USB_CDC
++			tb322fc_diag_bindfs(3, (unsigned int)kret, total);
++#endif
+ 			panic("bindfs_pagein: ubc_upl_unmap() failed with (%d)", kret);
+ 		}
+ 
++#if defined(XNU_TB322FC_USB_CDC) && XNU_TB322FC_USB_CDC
++free_uio:
++#endif
+ 		if (auio != NULL) {
+ 			uio_free(auio);
+ 		}
+ 
+ exit_no_unmap:
++#if defined(XNU_TB322FC_USB_CDC) && XNU_TB322FC_USB_CDC
++		/* vnode_pagein owns the restart/permission abort for these two
++		 * errno values. Never abort the same range twice. */
++		if (error == EAGAIN || error == EPERM) {
++			vnode_put(lvp);
++			return error;
++		}
++#endif
+ 		if ((ap->a_flags & UPL_NOCOMMIT) == 0) {
+ 			if (!error && (bytes_remaining >= 0) && (bytes_remaining <= (user_ssize_t)ap->a_size)) {
+ 				/* only commit what was read in (page aligned)*/

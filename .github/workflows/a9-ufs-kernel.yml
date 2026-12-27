@@ -1,0 +1,271 @@
+name: Mojito revAO A830 kernel
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mojito-revao-ncm
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_ANALYTICS: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  TERM: dumb
+
+jobs:
+  compile:
+    if: github.event.repository.private == false && github.actor == github.repository_owner && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: xcode-27
+    timeout-minutes: 12
+    steps:
+      - name: Check out Mojito-A9
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check the external public verification anchor
+        env:
+          VROOTKEY_B64: ${{ secrets.TB522FU_VROOTKEY_B64 }}
+        run: |
+          python3 - <<'PY'
+          import base64, binascii, hashlib, os
+          from pathlib import Path
+          try:
+              raw = base64.b64decode(os.environ.get("VROOTKEY_B64", ""), validate=True)
+          except (ValueError, binascii.Error):
+              raise SystemExit("Invalid TB522FU_VROOTKEY_B64 encoding")
+          if len(raw) != 395 or raw[:8] != b"VROOTKEY" or hashlib.sha256(raw).hexdigest() != "16869a7d61374349af8e8002a986264fbb35664df2cc70b04f435c6c6ceb573d":
+              raise SystemExit("Supply the matching public TB522FU_VROOTKEY_B64 verification record")
+          target = Path("scripts/policies/26C5035r/OS/trusted-key.bin")
+          target.parent.mkdir(parents=True, exist_ok=True)
+          with target.open("xb") as fp:
+              fp.write(raw)
+          PY
+      - name: Check the Mojito sources
+        run: |
+          set -euo pipefail
+          shasum -a 256 -c <<'PINS'
+          8062de2df94f48ebcc8085f8fceeb85192f72e302784c2c8e9e3d2d28f863403  board.toml
+          f4787397721eb42f557c3720354f617f2acb1e2d35de26462d95e7a6c464be40  configs/mojito_macos_defconfig
+          f95ba0204d0a768b718a98e6746f05b8a52e4c3586aec25e17b59f7926d6d7dc  package/Tb322fcA830/MojitoA830Policy.hpp
+          bd513352bb8e4dca6c38426a2a0581056a67d6762d52d39861c3df35fe6e59d2  package/Tb322fcA830/Tb322fcA830.h
+          365cbab7f9b620e8d9b87712dfa51ac12e2211188bbd50ef22fa5ad43095e257  package/Tb322fcA830/Tb322fcA830Accel.cpp
+          e62513b742133fbe163c40eb9355f6bfa3cee338826e3190cf28b14ed61edecc  package/Tb322fcA830/Tb322fcA830Board.cpp
+          178cfd4be94c1ec764b1e9831ae08ae4e3d5b43a755230344c6ab47fec6fff7a  package/Tb322fcA830/Tb322fcA830Start.cpp
+          1174a393b66a901e6e80e4cb049b24e555090e5876ae6e53f2657b9a4495f945  package/Tb322fcA830/Tb322fcGpuFirmwarePins.h
+          88342de84e81e8c9ccc947bf52a8067a58b0f2e86ee3305b22b5d24d61e4d746  package/Tb322fcA830/Tb322fcGpuInputs.h
+          f6fd587f006f5a069b4938e2d98ba13e0c653881d2032886925ae7765285ffc4  package/Tb322fcArmCpu/ArmCpu.cpp
+          a0520c38524f4bf3df27bfd519d80d8a90b212ef420bac8da94168b08905eca5  package/Tb322fcGopDisplay/GopDisplaySupport.cpp
+          8734657e56af7b6487abed035b773acba43faa4b4299d06ec44cab7d75e6d37e  package/Tb322fcGopDisplay/MojitoCoverage.hpp
+          4dda9af27f1d50ef319dfff8b31f32f2517d12ca1c24cc9e7aa1bca560fb85fb  package/Tb322fcGopDisplay/MojitoFrameProbe.inc
+          b84365ca866fec4bcd901074f18b01b7ed7c4bb3b457b0abab2d7a2a7c1dc3d2  package/Tb322fcMacos27Services/Macos27Services.cpp
+          b44b6d0b9e5f370326fb1a31ad7a85c8dac530f0f8ce6d87b7ba360f62274530  package/Tb322fcMacos27Services/Tb322fcAddonFw.cpp
+          152803ec23d53f71ba525c305d8471f5ff951353247848dcf03d4b06a2c9f73b  scripts/build-tb322fc-a830.py
+          a81ece292a0b73db00db39c5efb96849b7a4327811549471da54844052a33662  scripts/build-tb322fc-gop-display.py
+          0e8a60bf9fd1e0b7d1a1c32e2ddbca2d8b0f53ef2fd77c98e8358dfa0f8efd54  scripts/build-tb322fc-macos27-services.py
+          0e839b1859384c13cbfcb3a071f22fd269180758bb4e3986914c04c98642b79d  scripts/legacy-display-26C5035r.json
+          67131cddee01f3a3200b6165ec51145cc3efdcefc262d15212102201d52ad7bc  scripts/tb322fc_archive_util.py
+          1157bce33f07cbc1e9b45eb15b501ac1797cf153c70b6f20ee39370dcb918e82  tools/ci_kernel.py
+          b9eae615bcc4bfe373043fae5b345cc6409ef29cf63e1515a6dd114866912bb6  upstream.lock.json
+          c9a5f486be962cf27999a789fd5ae9184e172af2d2b6c74ae5bf36728647a8e5  package/Tb322fcUsbCdc/tb322fc_panic_diag.h
+          f67e324153089afce35180950c90d545e576b3e10cc084f017bfbefd54afb88f  package/Tb322fcUsbCdc/Dwc3.c
+          d129d74b92ab088f2c6d531d180897ad9640a90afaa635c3bfc1b4ce4bfd5e92  package/Tb322fcUsbCdc/Dwc3.h
+          c3b5bc2960852a3a6e3c7cae1f52486e21fd6115e925a3353e10214792ce88fb  package/Tb322fcUsbCdc/LICENSE.PianoDwc3
+          c8fd216349b829f9a92408850fa50995f20b2660a5eaaac91c3af337b5786703  package/Tb322fcUsbCdc/Y9Net.c
+          042c19f53f06394cbdd80dc3a008b0243eea576eb7e752bbb810d4917c6205c5  package/Tb322fcUsbCdc/tb322fc_usb_console.c
+          e125757718458df8a608a82f037be4d7f022874395fd0fc66793dd1f1d01b224  scripts/build-tb322fc-usb-cdc.py
+          25c2fce3a2cfcdf862fc7131a3980b8e418b6253cd52fc7c8ae36b844e2c10e1  patches/xnu/core/0015-tb322fc-panic-diagnostics.patch
+          5e7bb84181bf046587e2e2341cf1ce801f751135b254bb14f92d08f55f96b832  patches/xnu/core/series
+          66fc386a72bb923190f519e9ff723777fe452aa81efd3f302d0af8d616e8cf05  patches/xnu/core/0016-tb322fc-bindfs-pagein-window.patch
+          736c40b13afd481177ad11d61213729c8664728f6c32c29925f4775cb5c02298  package/MojitoTouch/MojitoController.hpp
+          d686844baa345d42a273dda54843fc2c7fd1c71d4dbc9a8b5d329230f930d3a0  package/MojitoTouch/MojitoIrqGate.h
+          6b1712e0778d29967b28e1a713904bd530e1fa4622e38a0344509c8d61e1eb0a  package/MojitoTouch/MojitoLifetime.hpp
+          8850f5219164e4f1609e8802e172c2547e75a2e09371fb3bdbc724e9b71295af  package/MojitoTouch/MojitoNvt.h
+          878d3b566a942e1203fc59f4efac5384a7e886c2583440e9791066474801ff9e  package/MojitoTouch/MojitoPins.hpp
+          0c8c08b6f21d73d4fdfe5e4dea0df94e7459fc843ddc41cdfa9bf3b13e997ee5  package/MojitoTouch/MojitoPointer.h
+          0b5fc8435afae629de26f59d7363414bcc41fdd513f213b84c3228f919f66f39  package/MojitoTouch/MojitoReport.h
+          78ee24dd626d6f34acd974b61553db2d95509a454d9f67a44b524388d888ccc5  package/MojitoTouch/MojitoSession.hpp
+          b49de091c32b93fb37864fc4b35b3a18e0b1bfe8734506abbf968f241e01b5be  package/MojitoTouch/MojitoTouch.cpp
+          d1b7d7b90da182645bcef6610c0cb95fe496df41c7a76df2428215fae23c69b8  package/MojitoTouch/Tb322fcHidDevice.cpp
+          0de3b1ee4d7c5736fb97c19e6d1b43c2b7eac87a56776cfa8d995cc089a7c231  package/MojitoTouch/Tb322fcHidDevice.h
+          520eb3c65c92706ade21a08d07afe4f55b8e1279e5fc78f4f31c07db6a064f33  package/MojitoTouch/Tb322fcHidSlots.h
+          759f93ea61c3ad66837d51ecbdfa9dac22d549e45d3f560db528adc346b59580  patches/xnu/core/0017-tb522fu-early-caller.patch
+          4f0663e69e8981122ef7ec680b0a732e56a5501791f1abe7a2158733110d580e  package/MojitoTouch/MojitoDisplayGate.hpp
+          d42858dabf227c189d89efe2d2c872937c7e5853d44eafca9985aa56297ef6ab  patches/xnu/core/0018-tb522fu-input-ready.patch
+          PINS
+      - name: Fetch the pinned SM8750 driver sources only
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: lenzhang/UniXNU-xiaomipad8pro
+          ref: 5ba8df86d8957842d5f6e7a26b22b492b1e2746e
+          path: .work/UniXNU-xiaomipad8pro
+          sparse-checkout: |
+            package/PianoA830
+            package/PianoTouch
+            package/PianoAuto
+            package/include
+          persist-credentials: false
+      - name: Check out pinned UniXNU/UniXNU
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: UniXNU/UniXNU
+          ref: f383c9fad229bee0e9b2161fd05c6eaf78bc858e
+          path: .work/UniXNU
+          persist-credentials: false
+      - name: Select Apple tools, Python 3.11+, and build tools
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          for name in python3.14 python3.13 python3.12 python3.11 python3; do
+            if command -v "$name" && "$name" -c 'import tomllib,sys; assert sys.version_info>=(3,11)'; then
+              mkdir -p "$RUNNER_TEMP/pybin"
+              ln -sf "$(command -v "$name")" "$RUNNER_TEMP/pybin/python3"
+              echo "$RUNNER_TEMP/pybin" >> "$GITHUB_PATH"
+              break
+            fi
+          done
+          python3 --version
+          for tool in cmake ninja unifdef dtc; do
+            command -v "$tool" || brew install "$tool"
+          done
+          if [ -d "$(brew --prefix unifdef 2>/dev/null || true)/bin" ]; then
+            echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
+          fi
+          {
+            echo "CI_XCODE_VERSION=$(xcodebuild -version | tr '\n' ' ' | sed 's/  */ /g')"
+            echo "CI_MACOS_SDK=$(xcrun --sdk macosx --show-sdk-version)"
+            echo "CI_IPHONEOS_SDK=$(xcrun --sdk iphoneos --show-sdk-version)"
+            echo "CI_HOST=$(sw_vers -productVersion)-$(uname -m)"
+          } >> "$GITHUB_ENV"
+      - name: Initialize required UniXNU Stage-2 submodules
+        run: |
+          set -euo pipefail
+          git -C .work/UniXNU submodule update --init --depth 1 -- \
+            kits/VerifiedRoot kits/XnuPrelink \
+            drivers/ArmDTPlatform drivers/ArmCpu drivers/DarwinBoot \
+            drivers/VirtioMmioBlock drivers/RamBlock \
+            drivers/AppleKeyStoreState drivers/SoftwareAES \
+            drivers/GopFramebuffer
+      - name: Compute XNU cache keys
+        id: cache-key
+        run: python3 tools/ci_cache.py key --github-output "$GITHUB_OUTPUT"
+      - name: Restore feeds cache
+        id: restore-feeds
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .work/UniXNU/out/feeds
+          key: ${{ steps.cache-key.outputs.feeds-key }}
+      - name: Restore XNU object cache
+        id: restore-xnu
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            .work/UniXNU/out/mojito/*/mojito_macos/tree/build/xnu/ios-obj
+            .work/UniXNU/out/mojito/*/mojito_macos/tree/.cache/xnu-work
+            .work/UniXNU/out/mojito/*/mojito_macos/tree/.cache/fakeroot
+            .work/UniXNU/out/mojito/*/mojito_macos/tree/.cache/sources
+            .work/UniXNU/out/mojito/*/mojito_macos/.ci-cache
+          key: ${{ steps.cache-key.outputs.xnu-key }}
+      - name: Adopt cached XNU objects
+        run: python3 tools/ci_cache.py adopt --key "${{ steps.cache-key.outputs.xnu-key }}"
+      - name: Build Mojito arm64e kernel with A830, UFS and inherited display
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          JOBS: "4"
+        run: python3 -u tools/ci_kernel.py native
+      - name: Require a new native link and both board drivers
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/revao-result"
+          TREE=".work/UniXNU/out/mojito/macos-27.3-26C5035r/mojito_macos/tree"
+          KERNEL="$TREE/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf"
+          mkdir "$OUT"
+          mkdir "$OUT/archives" "$OUT/logs"
+          cp "$KERNEL" "$OUT/native.macho"
+          cp "$KERNEL.crypto-hmac.json" "$OUT/native.macho.crypto-hmac.json"
+          cp "$TREE"/build/tb322fc-*/lib*.a "$OUT/archives/"
+          cp "$TREE/build/armcpu/libArmCpu.a" "$OUT/archives/"
+          cp "$TREE/build/tb322fc-gop-display/build-report.json" "$OUT/logs/"
+          python3 - "$OUT" <<'PY'
+          import hashlib, json, os, sys
+          from pathlib import Path
+          out = Path(sys.argv[1])
+          def digest(p):
+              return hashlib.sha256(p.read_bytes()).hexdigest()
+          def require(ok, what):
+              if not ok:
+                  raise SystemExit(what)
+          kernel = out / "native.macho"
+          actual = kernel.read_bytes()
+          archives = {p.name: digest(p) for p in sorted((out / "archives").glob("*.a"))}
+          require(list(archives) == ["libArmCpu.a", "libTb322fcGopDisplay.a", "libTb322fcMacos27Services.a", "libTb322fcSourceStorage.a", "libTb322fcUsbCdc.a"], "unexpected library set")
+          require(digest(kernel) != "306d91016b6c5b656056846c5ee76e7b10bd6b1789b49aa24ae43391758ed0a7", "old kernel")
+          require(json.loads((out / "native.macho.crypto-hmac.json").read_bytes())["kernel_sha256"] == digest(kernel), "stale receipt")
+          report = json.loads((out / "logs/build-report.json").read_bytes())
+          abi = Path("scripts/legacy-display-26C5035r.json")
+          require(report["fixture_sha256"] == digest(abi), "wrong display description")
+          require(report["archive_sha256"] == archives["libTb322fcGopDisplay.a"], "wrong display library")
+          require(report["slot_count"] == 483 and report["guard_slots"] == 185, "display table")
+          require(report["owned_slots"] == sorted(json.loads(abi.read_bytes())["methods"].values()) and 461 in report["owned_slots"], "display callback")
+          for name, markers in {
+              "libTb322fcGopDisplay.a": [b"y9t\0", b"Y9T info ms=", b"Y9T rgb ms=", b"Y9T send ms=", b"Y9V coverage frame=", b"MojitoDiag", b"v=2 ms="],
+              "libTb322fcMacos27Services.a": [b"Y9V KMD rc=", b"Y9V GPU rc=", b"Y9V graphics choice=", b"firmware/gen80000_zap.mbn", b"NativeAdrenoGpuPublished", b"NativeAdrenoMetalDevice", b"AGXAccelerator", b"Y9 NVT ready", b"Mojito Touch Pointer", b"_mojito_touch_start", b"Y9 NVT display gate passed", b"_tb522fu_desktop_running", b"_tb522fu_touch_note", b"TB322FC HidDevice: init failed"],
+              "libTb322fcUsbCdc.a": [b"mjuc\0", b"Y9USB t=", b"Y9USB s=", b"Y9LINK ", b"Y9NCM t=", b"_tb522fu_ncm_service", b"Y9C1 i=", b"Y9RCG i=", b"Y9C2 i=", b"qs=%x/%x/%x", b"usb-session-readback", b"Y9RAIL mask=", b"Y9PHY apid=", b"usb-not-idle\0", b"usb-disabled\0", b"_tb322fc_diag_begin", b"_tb322fc_diag_putc", b"_tb322fc_diag_bindfs", b"_tb522fu_diag_early", b"_tb522fu_touch_phase", b"_tb522fu_exception_location", b"_tb522fu_touch_note"]
+          }.items():
+              data = (out / "archives" / name).read_bytes()
+              require(all(v in data and v in actual for v in markers), "missing revAO markers in " + name)
+          summary = {
+              "board": "mojito", "model": "TB522FU", "stage": "A9-UFS-MojitoA830",
+              "build_revision": os.environ["GITHUB_SHA"],
+              "native_present": True, "native_bytes": len(actual), "native_sha256": digest(kernel),
+              "archives": list(archives), "archives_sha256": archives, "softmetal_present": False
+          }
+          (out / "a9-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+          expected = {"native.macho", "native.macho.crypto-hmac.json", "logs/build-report.json", "a9-summary.json"} | {"archives/" + n for n in archives}
+          nodes = list(out.rglob("*"))
+          require(not any(p.is_symlink() for p in nodes) and all(p.is_file() or p.is_dir() for p in nodes), "links or special files")
+          require({p.relative_to(out).as_posix() for p in nodes if p.is_file()} == expected and len(expected) == 9, "unexpected artifact files")
+          require(sum(f.stat().st_size for f in nodes if f.is_file()) < 80*1024*1024, "artifact too large")
+          print("Verified revAO native link", len(actual), digest(kernel))
+          PY
+      - name: Seal the validated output to the local recipient
+        env:
+          RECIPIENT_B64: ${{ secrets.TB522FU_RECIPIENT_B64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          python3 - <<'PY'
+          import os, base64, zipfile
+          from pathlib import Path
+          cert = base64.b64decode(os.environ['RECIPIENT_B64'], validate=True)
+          if not cert.startswith(b'-----BEGIN CERTIFICATE-----') or len(cert) > 4096:
+              raise SystemExit('Missing build recipient certificate')
+          Path('recipient.pem').write_bytes(cert)
+          root = Path('revao-result')
+          files = sorted(p for p in root.rglob('*') if p.is_file())
+          if len(files) != 9 or any(p.is_symlink() for p in files):
+              raise SystemExit('Unexpected output set')
+          with zipfile.ZipFile('kernel.zip','x',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+              for p in files:
+                  z.write(p,p.relative_to(root).as_posix())
+          PY
+          openssl smime -encrypt -binary -aes256 -in kernel.zip -outform DER -out kernel.p7m recipient.pem
+          test -s kernel.p7m
+          shasum -a 256 kernel.p7m
+      - name: Upload only the sealed result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mojito-revao-sealed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/kernel.p7m
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

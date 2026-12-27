@@ -1,0 +1,30 @@
+Subject: [PATCH] tb322fc: classify the existing primary panic stream without retaining its text
+
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1508,14 +1508,24 @@
+ 	 *
+ 	 * TODO: Consider moving to SavePanicInfo as this is part of the panic log.
+ 	 */
+ 	if (debugger_current_op == DBOP_PANIC) {
++#if defined(XNU_TB322FC_USB_CDC) && XNU_TB322FC_USB_CDC
++		extern int tb322fc_diag_begin(unsigned long);
++		extern void tb322fc_diag_putc(char);
++		int tb322fc_primary = tb322fc_diag_begin(debugger_panic_caller);
++#endif
+ 		paniclog_append_noflush("panic(cpu %u caller 0x%lx): ", (unsigned) cpu_number(), debugger_panic_caller);
+ 		if (debugger_panic_str) {
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wformat-nonliteral"
+ #pragma clang diagnostic ignored "-Wformat"
++#if defined(XNU_TB322FC_USB_CDC) && XNU_TB322FC_USB_CDC
++			_doprnt(debugger_panic_str, debugger_panic_args,
++			    tb322fc_primary ? tb322fc_diag_putc : consdebug_putc, 0);
++#else
+ 			_doprnt(debugger_panic_str, debugger_panic_args, consdebug_putc, 0);
++#endif
+ #pragma clang diagnostic pop
+ 		}
+ 		paniclog_append_noflush("\n");
+ 	}

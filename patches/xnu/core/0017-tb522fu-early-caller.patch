@@ -1,0 +1,16 @@
+Subject: [PATCH] tb522fu: preserve the earliest panic call site as a bounded offset
+
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1252,6 +1252,10 @@
+     uint64_t panic_options_mask, void *panic_data_ptr, unsigned long panic_caller, const char *panic_initiator)
+ {
+ #pragma clang diagnostic pop
++#if defined(XNU_TB322FC_USB_CDC) && XNU_TB322FC_USB_CDC
++	extern void tb522fu_diag_early(unsigned long);
++	tb522fu_diag_early(panic_caller);
++#endif
+ 
+ #if defined(__x86_64__) && (DEVELOPMENT || DEBUG)
+ 	read_lbr();

@@ -1,0 +1,10 @@
+# Local SoC and device package feeds for TB522FU (Mojito) A9 Stage-2 bring-up.
+[[source]]
+name = "sm8750"
+kind = "soc"
+local = "soc/sm8750"
+
+[[source]]
+name = "mojito"
+kind = "package"
+local = "package"

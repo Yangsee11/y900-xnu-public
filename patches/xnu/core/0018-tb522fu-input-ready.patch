@@ -1,0 +1,61 @@
+Subject: [PATCH] tb522fu: require desktop process readiness and report bounded ARM exception sites
+
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -625,6 +625,13 @@
+ 	ss_valid = is_saved_state64(ss);
+ 	arm_saved_state64_t *state = saved_state64(ss);
+ 
++#if defined(XNU_TB322FC_USB_CDC) && XNU_TB322FC_USB_CDC
++	if (ss_valid) {
++		extern void tb522fu_exception_location(unsigned long, unsigned long, unsigned int);
++		tb522fu_exception_location((unsigned long)state->pc, (unsigned long)state->lr,
++		    (unsigned int)state->esr);
++	}
++#endif
+ 	os_atomic_cmpxchg(&original_faulting_state, NULL, state, seq_cst);
+ 
+ 	// rdar://80659177
+diff --git a/bsd/kern/kern_proc.c b/bsd/kern/kern_proc.c
+--- a/bsd/kern/kern_proc.c
++++ b/bsd/kern/kern_proc.c
+@@ -1812,6 +1812,38 @@
+ 	return &p->p_comm[0];
+ }
+ 
++/* The board touch worker uses this as a startup timing hint only.
++ * No names, ids or references leave the list lock. */
++#if defined(__arm64__)
++unsigned int tb522fu_desktop_running(void);
++unsigned int
++tb522fu_desktop_running(void)
++{
++	unsigned int bits = 0;
++	proc_t p;
++	proc_list_lock();
++	ALLPROC_FOREACH(p) {
++		if (p->p_stat == SIDL || p->p_stat == SZOMB ||
++		    p->p_stat == SSTOP || proc_is_shadow(p)) {
++			continue;
++		}
++		const char *n = proc_best_name(p);
++		if (strncmp(n, "WindowServer", sizeof("WindowServer")) == 0) {
++			bits |= 1u;
++		} else if (strncmp(n, "Finder", sizeof("Finder")) == 0) {
++			bits |= 2u;
++		} else if (strncmp(n, "Dock", sizeof("Dock")) == 0) {
++			bits |= 4u;
++		}
++		if (bits == 7u) {
++			break;
++		}
++	}
++	proc_list_unlock();
++	return bits;
++}
++#endif
++
+ void
+ proc_best_name_for_pid(int pid, char * buf, int size)
+ {
