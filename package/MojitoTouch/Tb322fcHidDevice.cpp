@@ -333,7 +333,9 @@ extern "C" IOService *tb322fc_hid_create_device(IOService *provider, const Tb322
     if (!provider || !cfg || !tb322fc_hid_ensure_ready()) {
         return nullptr;
     }
-    (void)tb322fc_hid_register_event_driver_match(cfg->vendorId, cfg->productId, cfg->digitizer);
+    const bool controls = cfg->locationId == 0x594e5354u && cfg->primaryUsagePage == 1u && cfg->primaryUsage == 6u;
+    const bool matched = tb322fc_hid_register_event_driver_match(cfg->vendorId, cfg->productId, cfg->digitizer);
+    if (controls && !matched) return nullptr;
 
     void *mem = OSObject::operator new(sizeof(Tb322fcHidObj));
     if (!mem) return nullptr;
@@ -376,7 +378,10 @@ extern "C" IOService *tb322fc_hid_create_device(IOService *provider, const Tb322
         svc->release();
         return nullptr;
     }
-    svc->registerService();
+    // Setup controls are published lazily on the first deliberate gesture.
+    // Only this new keyboard asks that matching complete before its first report.
+    if (controls) svc->registerService(kIOServiceSynchronous);
+    else svc->registerService();
     return svc; /* retained */
 }
 

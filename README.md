@@ -4,7 +4,21 @@ Experimental board support for the SM8750P and arm64e XNU on macOS 27.3
 (26C5035r). This source tree targets the 3840 by 2560 panel. It contains
 the board configuration, driver sources, upstream patches and build tooling.
 
-## revAR4 equal-split persistent kernel
+## revAR5 input and application startup
+
+First setup with WindowServer and three display submissions can start touch
+after four consecutive samples from 15 seconds onward. Desktop and login
+retain the 45-second delay. On the setup screen only, hold three fingers
+for 1.2 seconds in the lower left for Tab or lower right for the standard
+accessibility shortcut. Release all fingers. The desktop uses deliberate
+two-finger spread changes for individual Command-plus/minus actions.
+An application must support the keyboard zoom shortcut. There are no
+text entry or form submission actions. Set y9k=0 to disable these actions.
+MojitoBoot reports the OS and App mount stages, GPU bundle stage,
+initial UI route, local contact state and shortcut counters.
+MojitoAccelRegistered records accelerator registration separately.
+
+## revAR5 equal-split persistent kernel
 
 This candidate targets only a 512 GB TB522FU layout with the split at LBA 65160192. The
 boot reader checks both GPT copies, the known Android partition roles,
@@ -30,7 +44,7 @@ No new boot image or hardware validation accompanies this source patch.
 
 The touch worker still requires the explicit y9p=2 boot argument and a
 working display. It starts on both the hardware and software graphics
-paths. After an initial 45 seconds it requires three submitted copies or
+paths. After its route delay the worker requires three submitted copies or
 flips and four consecutive observations of the same session type with
 WindowServer present. The accepted routes are Finder with Dock (1),
 Setup Assistant (2), or loginwindow (3). A gap or a route change restarts
@@ -61,7 +75,7 @@ headers and package-specific notices for attribution and license terms.
 ## Build
 
 The [workflow](.github/workflows/a9-ufs-kernel.yml) is manual. Only the
-repository owner can start it on the public main branch. The build uses
+repository owner can start it on the designated public build branch. The build uses
 pinned UniXNU and SM8750 inputs and Xcode on an Apple silicon runner.
 A normal push does not start a build.
 

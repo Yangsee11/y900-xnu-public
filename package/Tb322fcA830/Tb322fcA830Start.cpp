@@ -3,6 +3,7 @@
 // thread and registers the deferred AGXAccelerator once NativeAdrenoGpuPublished is live.
 #include <IOKit/IOLib.h>
 #include <IOKit/IOService.h>
+#include <IOKit/IOPlatformExpert.h>
 #include <libkern/OSKextLib.h>
 #include <libkern/c++/OSSymbol.h>
 #include <mach/kmod.h>
@@ -120,6 +121,12 @@ void a830StartThread(void *arg)
             if (state==mojito830::Ready) registered=registerAccelerator();
             break;
         }
+    }
+    // Publish the actual result of registering the accelerator separately
+    // from copy submissions. A registered service is not a rendered frame.
+    if (IOService *platform=IOService::getPlatform()) {
+        (void)platform->setProperty("MojitoAccelRC",static_cast<unsigned long long>(static_cast<unsigned>(rc)),32);
+        (void)platform->setProperty("MojitoAccelRegistered",registered?"yes":"no");
     }
     printf("Y9V GPU rc=%x reg=%u files=%d same=%d writes=%d fail=%d err=%d protect=%d perr=%d stage=%d status=%d view=%d\n",
            (unsigned)rc,(unsigned)registered,native_gpu_addon_files,native_gpu_addon_same,

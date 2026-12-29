@@ -1,4 +1,4 @@
-name: Mojito revAR4 touch during setup and login
+name: Mojito revAR5 input and application startup
 
 on:
   workflow_dispatch:
@@ -56,7 +56,7 @@ jobs:
           bd513352bb8e4dca6c38426a2a0581056a67d6762d52d39861c3df35fe6e59d2  package/Tb322fcA830/Tb322fcA830.h
           365cbab7f9b620e8d9b87712dfa51ac12e2211188bbd50ef22fa5ad43095e257  package/Tb322fcA830/Tb322fcA830Accel.cpp
           e62513b742133fbe163c40eb9355f6bfa3cee338826e3190cf28b14ed61edecc  package/Tb322fcA830/Tb322fcA830Board.cpp
-          178cfd4be94c1ec764b1e9831ae08ae4e3d5b43a755230344c6ab47fec6fff7a  package/Tb322fcA830/Tb322fcA830Start.cpp
+          38942da2603d3041af035b47896f64645fb7c33e2c964eab87719f7831393a10  package/Tb322fcA830/Tb322fcA830Start.cpp
           1174a393b66a901e6e80e4cb049b24e555090e5876ae6e53f2657b9a4495f945  package/Tb322fcA830/Tb322fcGpuFirmwarePins.h
           88342de84e81e8c9ccc947bf52a8067a58b0f2e86ee3305b22b5d24d61e4d746  package/Tb322fcA830/Tb322fcGpuInputs.h
           f6fd587f006f5a069b4938e2d98ba13e0c653881d2032886925ae7765285ffc4  package/Tb322fcArmCpu/ArmCpu.cpp
@@ -88,15 +88,19 @@ jobs:
           8850f5219164e4f1609e8802e172c2547e75a2e09371fb3bdbc724e9b71295af  package/MojitoTouch/MojitoNvt.h
           878d3b566a942e1203fc59f4efac5384a7e886c2583440e9791066474801ff9e  package/MojitoTouch/MojitoPins.hpp
           0c8c08b6f21d73d4fdfe5e4dea0df94e7459fc843ddc41cdfa9bf3b13e997ee5  package/MojitoTouch/MojitoPointer.h
-          0b5fc8435afae629de26f59d7363414bcc41fdd513f213b84c3228f919f66f39  package/MojitoTouch/MojitoReport.h
-          78ee24dd626d6f34acd974b61553db2d95509a454d9f67a44b524388d888ccc5  package/MojitoTouch/MojitoSession.hpp
-          813f6609dd9630d447bfd19b529b4eb2e01f17dfc4a49346b9df112987cba4c0  package/MojitoTouch/MojitoTouch.cpp
-          d1b7d7b90da182645bcef6610c0cb95fe496df41c7a76df2428215fae23c69b8  package/MojitoTouch/Tb322fcHidDevice.cpp
+          e5b0bcf043e6ae6ff5941d2fbb34f9610d10a6417327d32049ef4b64de76664a  package/MojitoTouch/MojitoReport.h
+          15d5eaf83d1e14d2815d7cc1688f1f4ed555ff1405a1b88fa813c2ea8a32efc6  package/MojitoTouch/MojitoSession.hpp
+          25f11f15887102fa4ae17d947d0188104a940a6c3f574dfab5cfc9cd9cd9eae9  package/MojitoTouch/MojitoTouch.cpp
+          a8f68230beab3089e53e6959e5fff2ab8f471a486ecc72ee03a0cec5123dc057  package/MojitoTouch/MojitoProgress.hpp
+          5d18ecae69767c022b7583bd74f5e8ab99491c6966a61fbf86c121df9f6b3df2  package/MojitoTouch/MojitoSetupGesture.hpp
+          f6ca90f8d41f6161cee417580d242b19f493703bf87e95bd334981376c0ec32f  package/MojitoTouch/MojitoSetupPad.hpp
+          546f6065c2a4cccf622ba186bc03b6f95ac0a5f9bf685b8bcaa2e98759ee610d  package/MojitoTouch/MojitoZoom.hpp
+          d0b3dfb2756a4363238674ad22d1ebfcff99718b5d3a8a09d87502c1d8d05a5c  package/MojitoTouch/Tb322fcHidDevice.cpp
           0de3b1ee4d7c5736fb97c19e6d1b43c2b7eac87a56776cfa8d995cc089a7c231  package/MojitoTouch/Tb322fcHidDevice.h
           520eb3c65c92706ade21a08d07afe4f55b8e1279e5fc78f4f31c07db6a064f33  package/MojitoTouch/Tb322fcHidSlots.h
           759f93ea61c3ad66837d51ecbdfa9dac22d549e45d3f560db528adc346b59580  patches/xnu/core/0017-tb522fu-early-caller.patch
-          beef08a38db89efbff85c7be3d5f02ed91e066d64ac391c46585978c1bb0e2f3  package/MojitoTouch/MojitoDisplayGate.hpp
-          4e13dcec9e67dd092cc23b6c03d713d30b02a3ff5c510f4c4f0c4b4e845b482e  patches/xnu/core/0018-tb522fu-input-ready.patch
+          bd1c4923c2a6c887f1defab3e19ffd5f757d6293f336dde000e0e0c631210a71  package/MojitoTouch/MojitoDisplayGate.hpp
+          61cf095fb9e9e01a678008b53afd4571ea68cf0b6daab3a35f47c8ceb5f693de  patches/xnu/core/0018-tb522fu-input-ready.patch
           40972177fd2e38485f4517aa5633882e83d858fdd38dbaecf334cda5492de745  package/Tb322fcUfs/EldenBuildConfig.h
           908b1aed47861b4887d6891ce446fd86f0927c1f71716ff08012b2a1dec2824d  package/Tb322fcUfs/EldenDataWindow.h
           2614a03bbf0a3eae66db98862d9ba46ec0c70c7b809b0467c1ee529641124f87  package/Tb322fcUfs/NativeUfs.cpp
@@ -247,7 +251,9 @@ jobs:
               require(marker in actual and marker in (out / "archives/libTb322fcSourceStorage.a").read_bytes(), "missing early Data attach")
           for marker in (b"Setup Assistant", b"loginwindow", b"Y9 NVT display gate passed path=%u"):
               require(marker in actual, "missing pre-desktop input route")
-          print("Verified revAR4 native link", len(actual), digest(kernel))
+          for marker in (b"MojitoBoot", b"MojitoAccelRegistered", b"Mojito Setup Controls", b"y9k"):
+              require(marker in actual, "missing board feature")
+          print("Verified revAR5 native link", len(actual), digest(kernel))
           PY
       - name: Seal the validated output to the local recipient
         env:

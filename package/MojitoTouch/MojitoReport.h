@@ -10,7 +10,7 @@ struct Stream {
     // 'batch' is always valid after return, including an outstanding release on error.
     // SPI transfer errors call loss(); an absent interrupt calls tick().
     // Host integration must not interpret an absent frame as a finger lift.
-    int receive(const uint8_t *rx, size_t bytes, uint64_t now, Packet& batch) {
+    int receive(const uint8_t *rx, size_t bytes, uint64_t now, Packet& batch, MojitoNvtFrame *observed=nullptr) {
         MojitoNvtFrame f{};
         int status=mojito_nvt_decode_irq(rx,bytes,&f);
         if(status!=MOJITO_NVT_OK) { loss(now,batch); return status; }
@@ -23,6 +23,7 @@ struct Stream {
         for (unsigned i=0;i<f.count;++i)
             slots[i]={f.contacts[i].id, f.contacts[i].x, f.contacts[i].y};
         if(!state.accept(slots,f.count,now,batch)) return -1;
+        if(observed)*observed=f;
         return MOJITO_NVT_OK;
     }
     void loss(uint64_t now, Packet& batch) { state.cancel(now,batch); }

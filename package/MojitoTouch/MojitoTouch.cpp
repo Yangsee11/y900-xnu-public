@@ -28,6 +28,8 @@
 #include "MojitoLifetime.hpp"
 
 #include "MojitoDisplayGate.hpp"
+#include "MojitoSetupPad.hpp"
+#include "MojitoProgress.hpp"
 
 extern "C" volatile uint32_t native_legacy_swapstat[16];
 extern "C" void tb522fu_touch_phase(unsigned int);
@@ -37,12 +39,14 @@ namespace {
 static inline void phase(unsigned n){tb522fu_touch_phase(n);}
 static unsigned waitForDisplay(){
     mojito_display::Gate gate{};
-    IOSleep(45000);
-    for(unsigned tick=45;tick<480;tick+=2){
+    IOSleep(15000);
+    for(unsigned tick=15;tick<480;tick+=2){
         const auto copies=__atomic_load_n(&native_legacy_swapstat[7],__ATOMIC_RELAXED);
         const auto flips=__atomic_load_n(&native_legacy_swapstat[9],__ATOMIC_RELAXED);
         const unsigned desktop=tb522fu_desktop_running();
         if(gate.update(tick,copies,flips,desktop))return gate.session;
+        if(tick==15||tick==45||tick==105||tick==205)
+            mojito_progress::publish(0,0,0,0);
         IOSleep(2000);
     }
     return 0;
@@ -252,6 +256,7 @@ struct Output {
 void work(void *){
     phase(1);
     const unsigned route=waitForDisplay();
+    mojito_progress::publish(route,0,0,0);
     if(!route){
         reportStop(20);
         printf("Y9 NVT no display progress, skip input\n");
@@ -262,6 +267,8 @@ void work(void *){
     phase(3);
     Port port{};
     Output out{};
+    mojito_setup::Gesture gesture{};
+    mojito_setup::Pad assist{};
     Board device{};
     BusLock mutex{IOLockAlloc()};
     Lines pins{port};
@@ -292,12 +299,24 @@ void work(void *){
         // previously observed contact suppression through a genuine lift.
         bool held=false;if(!bus.armInput(held))break;
         input.reset(guard||held);phase(11);
+        unsigned aid=1;
+        if(!PE_parse_boot_argn("y9k",&aid,sizeof(aid))||aid==1)
+            input.observeSetup(&gesture,guard||held);
         printf("Y9 NVT ready IRQ=162 reports=110 hold=%u\n",unsigned(guard));
         bool seenIrq=false,seenContact=false;
+        uint64_t nextNote=0;unsigned lastState=0;
         while(input.step(bus,out)){
+            if(input.requested!=mojito_setup::Key::None)
+                assist.apply(input.requested,tb522fu_desktop_running);
             if(!seenIrq && input.serial){phase(12);printf("Y9 NVT first edge rc=%d\n",input.last);seenIrq=true;}
             if(!seenContact && input.stream.state.live){
                 phase(13);printf("Y9 NVT first contact reported\n");seenContact=true;
+            }
+            const unsigned state=seenContact?3u:(seenIrq?2u:1u);
+            const uint64_t now=out.now();
+            if(state!=lastState||now>=nextNote){
+                mojito_progress::publish(route,state,assist.sent,assist.failed);
+                lastState=state;nextNote=now+15000;
             }
             IOSleep(input.stream.state.live?4:8);
         }
@@ -310,6 +329,8 @@ void work(void *){
     phase(reason>=401 && reason<=406 ? 1000u+unsigned(reason) : 14u);
     if(mutex.value)bus.stop(false);
     input.close(out);
+    assist.close();
+    mojito_progress::publish(route,4,assist.sent,assist.failed);
     device.unnotify();port.cleanup();device.cleanup();out.cleanup();
     if(mutex.value)IOLockFree(mutex.value);
     if(image)IOFreeData(image,mojito_nvt::fwBytes);

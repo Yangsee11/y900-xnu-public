@@ -16,7 +16,10 @@ struct Gate {
     }
     bool update(unsigned t,uint32_t copies,uint32_t flips,unsigned bits){
         const unsigned current=classify(bits);
-        if(t<45||copies==~0u||flips==~0u||uint64_t(copies)+flips<3u||!current){
+        // Permit first setup before the desktop delay only after a stable
+        // WindowServer route and the same submitted frame threshold.
+        const unsigned floor=current==2?15u:45u;
+        if(t<floor||copies==~0u||flips==~0u||uint64_t(copies)+flips<3u||!current){
             last=streak=session=0;
             return false;
         }
