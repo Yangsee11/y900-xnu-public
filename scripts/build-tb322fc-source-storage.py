@@ -82,6 +82,88 @@ def mojito_root_partition(environment) -> str:
     return value
 
 
+def prepare_mojito_ramblock(source: Path, output: Path) -> Path:
+    """Keep upstream untouched. The large seed must never be published without its overlay."""
+    hashes = {
+        "NativeRamBlock.cpp": "772d47a069c50c9bf92f6c9292668340e005a61d996651033d9af2b6474b897c",
+        "PersistOverlay.h": "090b8e97cfc056619ab8621d8f4b5e7e20025753d29f958a42a4cdaf0b832b2d",
+        "SeedDisk.h": "d8a654529b5d56703bcf491c3834b407590995eebcb7a26004448990c200e4a0",
+        "SparseDisk.h": "5ab6516488b7daaef88e788fffef17195e7d2f74746da2206c6d9ed3a63c8c74",
+        "DirectDisk.h": "c6c8b18abc2c9db7a247da8178f7d43d4c21e6333cdcb40086734f2419273ff2",
+    }
+    private = output / "mojito-ram"
+    private.mkdir(exist_ok=True)
+    for name, digest in hashes.items():
+        blob = (source / name).read_bytes()
+        if hashlib.sha256(blob).hexdigest() != digest:
+            raise SystemExit(f"Unexpected RamBlock source {name}")
+        text = blob.decode("utf-8")
+        if name == "NativeRamBlock.cpp":
+            marker = "  online = true;\n  native_ram_block_ready = 1;"
+            if text.count(marker) != 1:
+                raise SystemExit("RamBlock registration changed")
+            # UFS start and root discovery finish synchronously before the Data service starts.
+            # A failed attach must stop here, before APFS gets a chance to cache the seed's old superblock.
+            text = text.replace(marker, """  if (isBig) {
+    if (logical != (205ULL << 30) || discardRequested() || !fuaRequested()) return false;
+    attachStore();
+    if (!direct || directFailed || writeBack || !overlay.active || overlay.readOnly ||
+        !overlayBits || !stage || !stageCount || !stageFree ||
+        overlay.pages != logical / 4096 || overlay.header != 0 || overlay.generation != 1 ||
+        native_data_persist_state != 2 || native_data_persist_first_lba != 69867922ULL ||
+        native_data_persist_gpt != 0 || native_data_persist_gpt_after != 0) {
+      IOLog("MojitoData: refused before publication state=%u gpt=%u/%u header=%u\\n",
+            native_data_persist_state, native_data_persist_gpt, native_data_persist_gpt_after,
+            native_data_persist_header);
+      return false;
+    }
+    IOLog("MojitoData: ready before publication pages=%llu present=%llu\\n",
+          static_cast<unsigned long long>(overlay.pages), static_cast<unsigned long long>(overlay.present));
+  }
+""" + marker)
+            # Stop I/O and synchronization after a failed store command, including
+            # operations that were sleeping on the staging or bitmap locks.
+            for before, after in (
+                ('  if (isBig) {\n    if (logical != (205ULL << 30)',
+                 '  if (!packedInput || !isBig) return false;\n  {\n    if (logical != (205ULL << 30)'),
+                ('    if (!writeBack) return kIOReturnSuccess;',
+                 '    if (__atomic_load_n(&directFailed, __ATOMIC_ACQUIRE)) return kIOReturnIOError;\n    if (!writeBack) return kIOReturnSuccess;'),
+                ('  if (write && __atomic_load_n(&directFailed, __ATOMIC_ACQUIRE)) return kIOReturnIOError;',
+                 '  if (__atomic_load_n(&directFailed, __ATOMIC_ACQUIRE)) return kIOReturnIOError;'),
+                ('    if (write) __atomic_store_n(&directFailed, true, __ATOMIC_RELEASE);',
+                 '    __atomic_store_n(&directFailed, true, __ATOMIC_RELEASE);'),
+                ('      const bool ok = disk->overlay.commitRun(store, index, count);',
+                 '      const bool ok = !__atomic_load_n(&disk->directFailed, __ATOMIC_ACQUIRE) &&\n                      disk->overlay.commitRun(store, index, count);\n      if (!ok) __atomic_store_n(&disk->directFailed, true, __ATOMIC_RELEASE);'),
+                ('    bool cached = false;',
+                 '    bool cached = false;\n    // Only set during normal data I/O, after the store has been verified and published.\n    bool *failure = nullptr;\n    bool failed() const { return failure && __atomic_load_n(failure, __ATOMIC_ACQUIRE); }\n    bool checked(bool ok) {\n      if (!ok && failure) __atomic_store_n(failure, true, __ATOMIC_RELEASE);\n      return ok;\n    }'),
+                ('void *d) { __atomic_fetch_add(&native_data_persist_loaded, n, __ATOMIC_RELAXED); return native_ufs_store_read(b, n, d); }',
+                 'void *d) {\n      if (failed()) return false;\n      __atomic_fetch_add(&native_data_persist_loaded, n, __ATOMIC_RELAXED);\n      return checked(native_ufs_store_read(b, n, d));\n    }'),
+                ('const void *s) { return cached ? native_ufs_store_write_cached(b, n, s) : native_ufs_store_write(b, n, s); }',
+                 'const void *s) {\n      if (failed()) return false;\n      return checked(cached ? native_ufs_store_write_cached(b, n, s) : native_ufs_store_write(b, n, s));\n    }'),
+                ('  StoreOps store; store.cached = writeBack;',
+                 '  StoreOps store; store.cached = writeBack; store.failure = &directFailed;'),
+                ('  bool storeError = false;\n  *actual = isBig ?',
+                 '  bool storeError = store.failed();\n  if (!storeError) *actual = isBig ?'),
+            ):
+                if text.count(before) != 1:
+                    raise SystemExit("Mojito Data guard source mismatch")
+                text = text.replace(before, after)
+            if hashlib.sha256(text.encode()).hexdigest() != "2d8045ab5407cfb139a6d97d2db09300b0e8fcedfeafd0f68e8ff64e8e09798f":
+                raise SystemExit("Mojito Data guard digest changed")
+        elif name == "PersistOverlay.h":
+            old = "      for (uint64_t b = 0; b < bb; ++b) if (!ops.read (1 + b, 1, bitmap + b * kBlock)) return Open::Failed;"
+            if text.count(old) != 1:
+                raise SystemExit("RamBlock bitmap loading changed")
+            # The verified store splits transfers if staging requires a smaller buffer.
+            text = text.replace(old, """      for (uint64_t b = 0; b < bb;) {
+        const uint32_t take = static_cast<uint32_t> (bb - b > 32 ? 32 : bb - b);
+        if (!ops.read (1 + b, take, bitmap + b * kBlock)) return Open::Failed;
+        b += take;
+      }""")
+        (private / name).write_bytes(text.encode("utf-8"))
+    return private
+
+
 def main() -> None:
     root_part = mojito_root_partition(os.environ)
     device, tree, framework, _ = resolve_context()
@@ -101,6 +183,8 @@ def main() -> None:
     for d in (verified_root / "include", virtio_block, ram_block):
         if not d.is_dir():
             raise SystemExit(f"Initialize framework submodule before build: {d}")
+
+    ram_block = prepare_mojito_ramblock(ram_block, output)
 
     original = (storage / "IOBlockStorageDevice.cpp").read_text()
     macro = "OSDefineMetaClassAndAbstractStructors(IOBlockStorageDevice,IOService)"

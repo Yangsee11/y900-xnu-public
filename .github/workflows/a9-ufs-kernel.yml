@@ -1,4 +1,4 @@
-name: Mojito revAR2 persistent dual boot kernel
+name: Mojito revAR3 early Data attachment
 
 on:
   workflow_dispatch:
@@ -102,7 +102,7 @@ jobs:
           2614a03bbf0a3eae66db98862d9ba46ec0c70c7b809b0467c1ee529641124f87  package/Tb322fcUfs/NativeUfs.cpp
           8a8bc0ca62d9b088713bd373b4dcbd367f8e0632c771c12e0982d3c6a072ae4d  package/Tb322fcUfs/RootCommands.h
           fb6a14f6a9ef69e198d4422d348cca60945d7eb48f9a4ef27b8e656dfe42895e  package/Tb322fcUfs/RootLayout.h
-          7f5e45d6afcfa15d1e44b1252d0ab8de1963470cf52ec166ce2a096bd1925210  scripts/build-tb322fc-source-storage.py
+          ae100f97c5f39b458a5c5da1200f04afab8a7fff3cdf1086e14de85c72b1c49e  scripts/build-tb322fc-source-storage.py
           0591ec9e35a8265dd0c29be27ea1544c3caea80587b7ba0939b59aca727bf67e  tools/ci_package.py
           5172cca8adaf4b17791bd739bf3175fdb909fca822f95ecf6b98464b132940d3  tools/tb322fc_bootargs.py
           PINS
@@ -243,7 +243,9 @@ jobs:
           require(not any(p.is_symlink() for p in nodes) and all(p.is_file() or p.is_dir() for p in nodes), "links or special files")
           require({p.relative_to(out).as_posix() for p in nodes if p.is_file()} == expected and len(expected) == 9, "unexpected artifact files")
           require(sum(f.stat().st_size for f in nodes if f.is_file()) < 80*1024*1024, "artifact too large")
-          print("Verified revAR native link", len(actual), digest(kernel))
+          for marker in (b"MojitoData: ready before publication", b"MojitoData: refused before publication"):
+              require(marker in actual and marker in (out / "archives/libTb322fcSourceStorage.a").read_bytes(), "missing early Data attach")
+          print("Verified revAR3 native link", len(actual), digest(kernel))
           PY
       - name: Seal the validated output to the local recipient
         env:
