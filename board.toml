@@ -79,8 +79,8 @@ framebuffer_format = "a8r8g8b8"
 [userdata]
 target_partition = "unixnu"
 lba_bytes = 4096
-# Historical packaging metadata only. revAR has no persistent Data window.
-data_gib = 90
+# The dedicated Data payload excludes the immutable root and reserve.
+data_gib = 205
 
 [payload]
 size_mib = 80
@@ -104,7 +104,8 @@ kernel_args = [
   "native-source-storage=1",
   "native-ufs-root=1",
   "tb322fc-root-partition=unixnu",
-  "data-persist=0",
+  "data-persist=2",
+  "data-fua=1",
   "apfs-boot-shim=1",
   "disable-watchdogd=1",
   "aks=1",

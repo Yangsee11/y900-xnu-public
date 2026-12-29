@@ -11,8 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BOARD_TOML = ROOT / "board.toml"
 # DarwinBoot caps CommandLine at 1023 bytes and each formatted TOML line
-# at 1022. The literal 'args = ""' consumes nine bytes.
-MAX_COMMAND_LINE_BYTES = min(1023, 1022 - len('args = ""'))
+# at 1022. The literal 'args=""' consumes seven bytes.
+MAX_COMMAND_LINE_BYTES = min(1023, 1022 - len('args=""'))
 
 REQUIRED_FLAGS = (
     "use_contiguous_hint=0",
@@ -29,7 +29,8 @@ REQUIRED_FLAGS = (
     "no-lc=1",
     "mojito-gop=1",
     "window-auto=0",
-    "data-persist=0",
+    "data-persist=2",
+    "data-fua=1",
 )
 
 
@@ -54,8 +55,8 @@ def check_bootargs(args: list[str], *, require_storage: bool = True) -> str:
         fields[key] = value
     if fields.get("tb322fc-root-partition", "unixnu") != "unixnu":
         raise SystemExit("the compiled Mojito root is unixnu")
-    if any(key in fields for key in ("data-reset", "log", "autoreset")):
-        raise SystemExit("diagnostic policy forbids persistent writes and timed reset")
+    if any(key in fields for key in ("data-reset", "log", "log-reserve", "autoreset")):
+        raise SystemExit("Mojito forbids store reset, disk logs and timed reset")
     joined = " ".join(args)
     raw_len = len(joined.encode("ascii"))
     if raw_len > MAX_COMMAND_LINE_BYTES:

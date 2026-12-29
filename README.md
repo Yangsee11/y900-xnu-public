@@ -4,7 +4,7 @@ Experimental board support for the SM8750P and arm64e XNU on macOS 27.3
 (26C5035r). This source tree targets the 3840 by 2560 panel. It contains
 the board configuration, driver sources, upstream patches and build tooling.
 
-## revAR equal-split diagnostic kernel
+## revAR2 equal-split persistent kernel
 
 This candidate targets only a 512 GB TB522FU layout with the split at LBA 65160192. The
 boot reader checks both GPT copies, the known Android partition roles,
@@ -13,8 +13,11 @@ The restored Android-only layout has no unixnu partition and will stop.
 Do not reinstall the historical partition table over an existing F2FS.
 The checks cannot determine whether Android data fits a smaller partition.
 
-The diagnostic kernel keeps Data in RAM and closes persistent Data and
-log writes. Normal restart and power-off use distinct PSCI calls.
+This profile accepts a preinitialized 205 GiB Data overlay in unixnu.
+The firmware has to supply the corresponding packed seed and request
+data-persist=2 and data-fua=1. A different manifest or seed header
+leaves the store closed. The kernel never initializes or resets Data.
+Disk logging stays off. Normal restart and power-off use distinct PSCI calls.
 Panic and deadline recovery keep their original paths. The legacy
 standalone packer refuses Mojito to protect the Android-first selector.
 No new boot image or hardware validation accompanies this source patch.

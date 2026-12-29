@@ -1,4 +1,4 @@
-name: Mojito revAR dual boot kernel
+name: Mojito revAR2 persistent dual boot kernel
 
 on:
   workflow_dispatch:
@@ -50,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           shasum -a 256 -c <<'PINS'
-          1073571d9932667de6aaa59f9b104ecb4cbc10b5cbcca1903146447db183a132  board.toml
+          f2f4f03fb6cd7b684b915190546b9cb119871caa5997e5467a8f37e25a04fd5a  board.toml
           f4787397721eb42f557c3720354f617f2acb1e2d35de26462d95e7a6c464be40  configs/mojito_macos_defconfig
           f95ba0204d0a768b718a98e6746f05b8a52e4c3586aec25e17b59f7926d6d7dc  package/Tb322fcA830/MojitoA830Policy.hpp
           bd513352bb8e4dca6c38426a2a0581056a67d6762d52d39861c3df35fe6e59d2  package/Tb322fcA830/Tb322fcA830.h
@@ -97,13 +97,14 @@ jobs:
           759f93ea61c3ad66837d51ecbdfa9dac22d549e45d3f560db528adc346b59580  patches/xnu/core/0017-tb522fu-early-caller.patch
           4f0663e69e8981122ef7ec680b0a732e56a5501791f1abe7a2158733110d580e  package/MojitoTouch/MojitoDisplayGate.hpp
           d42858dabf227c189d89efe2d2c872937c7e5853d44eafca9985aa56297ef6ab  patches/xnu/core/0018-tb522fu-input-ready.patch
-          2772c6f09e5dfb909c5d6daefdfbfd05ca9446ea9645f87e7236dccd0321714a  package/Tb322fcUfs/EldenBuildConfig.h
-          42328f1bc058f9f699801981779689bcedbaf32c31caf87d421dc14c70961540  package/Tb322fcUfs/NativeUfs.cpp
-          c312205deaa2d397b9a5194f5ed00413345491e5f373edb9192e09529f72e2da  package/Tb322fcUfs/RootCommands.h
+          40972177fd2e38485f4517aa5633882e83d858fdd38dbaecf334cda5492de745  package/Tb322fcUfs/EldenBuildConfig.h
+          908b1aed47861b4887d6891ce446fd86f0927c1f71716ff08012b2a1dec2824d  package/Tb322fcUfs/EldenDataWindow.h
+          2614a03bbf0a3eae66db98862d9ba46ec0c70c7b809b0467c1ee529641124f87  package/Tb322fcUfs/NativeUfs.cpp
+          8a8bc0ca62d9b088713bd373b4dcbd367f8e0632c771c12e0982d3c6a072ae4d  package/Tb322fcUfs/RootCommands.h
           fb6a14f6a9ef69e198d4422d348cca60945d7eb48f9a4ef27b8e656dfe42895e  package/Tb322fcUfs/RootLayout.h
           7f5e45d6afcfa15d1e44b1252d0ab8de1963470cf52ec166ce2a096bd1925210  scripts/build-tb322fc-source-storage.py
           0591ec9e35a8265dd0c29be27ea1544c3caea80587b7ba0939b59aca727bf67e  tools/ci_package.py
-          cc634d7c1e89c726fadafe61493bb5be60a627b82b0e9374b9697c0d69e88239  tools/tb322fc_bootargs.py
+          5172cca8adaf4b17791bd739bf3175fdb909fca822f95ecf6b98464b132940d3  tools/tb322fc_bootargs.py
           PINS
       - name: Fetch the pinned SM8750 driver sources only
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

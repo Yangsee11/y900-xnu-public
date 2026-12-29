@@ -69,6 +69,18 @@ static inline bool eldenDataWindowMatches(const EldenDataWindow &window, uint64_
          first <= 0xffffffffULL && blocks <= 0xffffffffULL - first;
 }
 
+// 205 GiB of 4096-byte pages, a one-bit-per-page map and a single immutable header.
+// The last 1 GiB is left unused. No writes to the root image, its guard or the GPT.
+constexpr uint64_t kMojitoDataPages = 205ULL << 18;
+constexpr uint64_t kMojitoDataBlocks = 1 + (kMojitoDataPages + 32767) / 32768 + kMojitoDataPages;
+constexpr uint64_t kMojitoDataFirst = 123871227ULL - (1ULL << 18) - kMojitoDataBlocks;
+static_assert(kMojitoDataFirst == 69867922 && kMojitoDataBlocks == 53741161, "Mojito Data geometry");
+static_assert(kMojitoDataFirst > 65160192ULL + 17603493888ULL / 4096 + 4096, "Mojito root guard");
+
+static inline bool mojitoExactWindow(uint64_t first, uint64_t blocks) {
+  return first == kMojitoDataFirst && blocks == kMojitoDataBlocks;
+}
+
 // Invariant 3: compute and validate the non-overlapping Data tail window at the end of userdata
 // (below reserveBlocks, and at least 4 MiB above the SHNGROOT image).
 static inline bool eldenComputeDataWindow(uint64_t userdataFirst, uint64_t userdataLast, uint64_t imageBytes,
@@ -119,10 +131,14 @@ static inline bool eldenVerifyStoreIdentity(const EldenStoreIdentitySpec &spec, 
   if (!scratch || scratchBytes < kEldenVerifyScratchBytes) return fail("scratch buffer");
   if (spec.rootLun != 0) return fail("root LUN must be 0");
   if (spec.lunLastLba < 6 || spec.lunLastLba >= 0xffffffffULL) return fail("LUN 0 capacity");
+  if (spec.lunLastLba != 123871231ULL || spec.userdataFirst != 65160192ULL ||
+      spec.userdataLast != 123871226ULL || spec.imageBytes != 17603493888ULL ||
+      spec.entriesLba != 2 || spec.entryCount != 32)
+    return fail("Mojito geometry");
   if (!spec.partitionName) return fail("partition name");
   size_t nameLen = 0;
   while (nameLen < 36 && spec.partitionName[nameLen]) ++nameLen;
-  if (!nameLen || nameLen == 36) return fail("partition name");
+  if (nameLen != 6 || __builtin_memcmp(spec.partitionName, "unixnu", 6)) return fail("partition name");
   if (spec.userdataLast < spec.userdataFirst || spec.userdataLast >= spec.lunLastLba)
     return fail("userdata bounds");
   if (spec.imageBytes < kEldenDataBlockBytes || (spec.imageBytes & (kEldenDataBlockBytes - 1)) != 0)
@@ -241,28 +257,46 @@ static inline bool eldenVerifyStoreIdentity(const EldenStoreIdentitySpec &spec, 
   sha256(pri, 4064, digest);
   if (!eldenBytesEqual(digest, pri + 4064, 32)) return fail("SHNGROOT manifest SHA-256 mismatch");
 
+  // Bind this profile to the complete stock root manifest and the matching empty-seed
+  // identity. The writable presence bits and Data pages start after this sealed header.
+  constexpr uint8_t rootHash[32] = {
+    0xd9, 0x3a, 0x00, 0xb5, 0x89, 0xd6, 0x4b, 0x7e,
+    0x07, 0x57, 0xaa, 0x40, 0x28, 0x8a, 0xaa, 0x92,
+    0x7a, 0x53, 0x64, 0x38, 0x2e, 0xc5, 0xa0, 0xdd,
+    0x08, 0xfa, 0xa3, 0x62, 0x9d, 0x9a, 0x7d, 0x8b
+  };
+  constexpr uint8_t headerHash[32] = {
+    0x81, 0x08, 0xf5, 0x93, 0xb0, 0x49, 0xdb, 0xca,
+    0xbe, 0x67, 0xee, 0x1a, 0x66, 0xf8, 0x4c, 0x9e,
+    0x51, 0xaf, 0xa9, 0xd9, 0x99, 0x72, 0xff, 0x7a,
+    0xd1, 0xa9, 0x40, 0x80, 0x70, 0xed, 0x34, 0x6a
+  };
+  sha256(pri, 4096, digest);
+  if (!eldenBytesEqual(digest, rootHash, 32)) return fail("Mojito root digest");
+  if (!read4k(0, kMojitoDataFirst, 1, pri)) return fail("Mojito store header read");
+  sha256(pri, 4096, digest);
+  if (!eldenBytesEqual(digest, headerHash, 32)) return fail("Mojito store header digest");
+
   if (why) *why = "";
   return true;
 }
 
-// Runtime SCSI write gate: admits ONLY LUN 0 WRITE(10) with FUA=0 (0x00, write-back paired with
-// SYNCHRONIZE CACHE(10) barriers) or FUA=1 (0x08, write-through) strictly inside the verified
-// runtime [windowFirst, windowFirst + windowBlocks) window and LUN 0 SYNCHRONIZE CACHE(10) (0x35).
+// Allow only LUN 0 WRITE(10) with FUA in the bitmap and page area, and a cache barrier.
 static inline bool eldenDataWriteCommand(bool open, uint64_t windowFirst, uint64_t windowBlocks,
                                          uint8_t lun, const uint8_t *cdb, unsigned length,
                                          unsigned direction, uint32_t bytes) {
-  if (!open || !windowBlocks || windowFirst > 0xffffffffULL ||
+  if (!open || !mojitoExactWindow(windowFirst, windowBlocks) || windowFirst > 0xffffffffULL ||
       windowBlocks > 0xffffffffULL - windowFirst || lun || !cdb || length != 10)
     return false;
   if (cdb[0] == 0x35 && !direction && !bytes) {
     for (unsigned i = 1; i < length; ++i) if (cdb[i]) return false;
     return true;
   }
-  if (cdb[0] != 0x2a || (cdb[1] != 0x00 && cdb[1] != 0x08) || cdb[6] || cdb[9] || direction != 1) return false;
+  if (cdb[0] != 0x2a || cdb[1] != 0x08 || cdb[6] || cdb[9] || direction != 1) return false;
   const uint64_t first = (uint64_t(cdb[2]) << 24) | (uint64_t(cdb[3]) << 16) |
                          (uint64_t(cdb[4]) << 8) | uint64_t(cdb[5]);
   const uint64_t blocks = (uint64_t(cdb[7]) << 8) | uint64_t(cdb[8]);
   const uint64_t windowEnd = windowFirst + windowBlocks;
   return blocks > 0 && bytes == blocks * kEldenDataBlockBytes &&
-         first >= windowFirst && first < windowEnd && blocks <= windowEnd - first;
+         first > windowFirst && first < windowEnd && blocks <= windowEnd - first;
 }

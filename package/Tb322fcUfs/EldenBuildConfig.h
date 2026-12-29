@@ -11,11 +11,9 @@
 #define NATIVE_UFS_READ_ONLY 1       // before the verified Elden Data window opens, only read-side commands are admitted
 #endif
 #define ELDEN_UFS_DATA_TAIL 1
-// TB522FU diagnostic kernel. The 2 GiB Data seed lives in RAM only. A menu
-// argument must never reopen the persistent Data or on-disk log windows.
+// TB522FU allows a single, previously initialized Data store. Disk logs stay off.
 #ifdef __cplusplus
-static_assert(NATIVE_UFS_READ_ONLY == 1, "Mojito probe requires read-only UFS");
-static constexpr bool kMojitoRamDataOnly = true;
+static_assert(NATIVE_UFS_READ_ONLY == 1 && ELDEN_UFS_DATA_TAIL == 1, "Mojito requires restricted UFS commands");
 #endif
 #ifndef NATIVE_UFS_PROBE_ONLY
 #define NATIVE_UFS_PROBE_ONLY 0

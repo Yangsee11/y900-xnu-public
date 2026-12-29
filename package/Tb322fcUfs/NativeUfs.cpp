@@ -1635,10 +1635,8 @@ static uint32_t be32w (const uint8_t *at)
 
 #if !defined(NATIVE_UFS_PROBE_ONLY) || !NATIVE_UFS_PROBE_ONLY
 // ---- Persistent Data store window (data-persist) ----------------------------------------------------------
-// The only part of this driver that ever writes. The consumer (NativeRamBlock's overlay) asks for a window of the given
-// size at the END of the userdata partition. Mode 1 (boot argument data-persist=1) only reads: it proves the window and
-// lets the consumer inspect its header. Mode 2 additionally opens the write window. A window is refused unless it lies inside
-// the partition, clear of the flashed root image plus a 4 MiB guard, and is at most a quarter of the partition.
+// Only data-persist=2 and data-fua=1 permit the previously initialized Mojito Data window.
+// A missing or changed GPT, root manifest or store header leaves persistent storage closed.
 namespace {
 struct StoreGeometry {
   bool valid;
@@ -1647,35 +1645,26 @@ struct StoreGeometry {
 };
 StoreGeometry gStoreGeometry;
 uint64_t gStoreRegionFirst, gStoreRegionBlocks;
+static uint32_t gMojitoStoreTried;
 // The diagnostic log (log=1): always the last 32 MiB of userdata, so the Data store's place does not depend on logging.
 constexpr uint64_t kLogReserveBlocks = 8192;
 // The log's export region: the 256 MiB just below the log window (the render server's pipeline caches, kits/sheng BootLog.c). It is
 // part of the log's write window, so the store ends below both.
 constexpr uint64_t kExportBlocks = 65536;
 uint64_t gLogRegionFirst, gLogRegionBlocks;
-// The reserve at the end of userdata that the Data store stays clear of: the log and its export region sit inside it (log=1), the rest
-// is unused. log-reserve=<MiB>, default 1024; 0 gives all the room to Data and is only accepted with the log off. The store's place
-// depends on it, so an image keeps one value for its whole life (a different value moves the store: the old one is read as blank).
-constexpr uint32_t kDefaultReserveMiB = 1024;
-static uint64_t reserveBlocks (void)
-{
-  static int64_t cached = -1;
-  if (cached < 0) {
-    uint32_t mib = kDefaultReserveMiB;
-    if (!PE_parse_boot_argn ("log-reserve", &mib, sizeof (mib)) || mib > 16384) mib = kDefaultReserveMiB;
-    cached = static_cast<int64_t> (mib) * 256;   // 4096-byte blocks
-  }
-  return static_cast<uint64_t> (cached);
-}
+static uint64_t reserveBlocks (void) { return 1ULL << 18; }
 
 static unsigned storeMode (void)
 {
-  if (kMojitoRamDataOnly) return 0;
   static int cached = -1;
   if (cached < 0) {
-    uint32_t value = 0;
-    if (!PE_parse_boot_argn ("data-persist", &value, sizeof (value)) || value > 2) value = 0;
-    cached = static_cast<int> (value);
+    uint32_t mode = 0, fua = 0, rejected = 0;
+    const bool allow = PE_parse_boot_argn ("data-persist", &mode, sizeof (mode)) && mode == 2 &&
+                       PE_parse_boot_argn ("data-fua", &fua, sizeof (fua)) && fua == 1 &&
+                       !PE_parse_boot_argn ("data-reset", &rejected, sizeof (rejected)) &&
+                       !PE_parse_boot_argn ("log", &rejected, sizeof (rejected)) &&
+                       !PE_parse_boot_argn ("log-reserve", &rejected, sizeof (rejected));
+    cached = allow ? 2 : 0;
   }
   return static_cast<unsigned> (cached);
 }
@@ -1739,9 +1728,11 @@ extern "C" int native_ufs_store_open (uint64_t blocks, uint64_t *firstLba, const
 {
   const char *reason = "";
   int ok = 0;
-  if (!storeMode ()) reason = "off";
+  if (__atomic_exchange_n (&gMojitoStoreTried, 1U, __ATOMIC_ACQ_REL)) reason = "already tried";
+  else if (!storeMode ()) reason = "off";
   else if (!gStoreGeometry.valid || !gHost.ready) reason = "no root layout";
   else if (gStoreRegionBlocks) reason = "already open";
+  else if (blocks != kMojitoDataBlocks) reason = "Mojito Data size";
   else {
     // The reserve at the end of the partition belongs to the diagnostic log (its last 32 MiB, with the export region below them);
     // the store ends just below it.
@@ -1823,6 +1814,7 @@ extern "C" int native_ufs_store_read (uint64_t rel, uint32_t blocks, void *dst)
 
 static int storeWrite (uint64_t rel, uint32_t blocks, const void *src, bool fua)
 {
+  if (!fua || !rel || !mojitoExactWindow (gStoreRegionFirst, gStoreRegionBlocks)) return 0;
   if (storeMode () != 2 || !gStoreRegionBlocks || !src || !blocks || rel >= gStoreRegionBlocks ||
       blocks > gStoreRegionBlocks - rel) return 0;
   const uint64_t t0 = mach_absolute_time ();
@@ -1845,11 +1837,10 @@ extern "C" int native_ufs_store_write (uint64_t rel, uint32_t blocks, const void
   return storeWrite (rel, blocks, src, true);
 }
 
-// No forced unit access: the device may keep the blocks in its volatile write cache until native_ufs_store_sync. For a
-// write-back overlay, which makes its pages durable with a sync before it writes the bitmap blocks that name them.
+// Preserve the API, but use write-through even if a caller requests caching.
 extern "C" int native_ufs_store_write_cached (uint64_t rel, uint32_t blocks, const void *src)
 {
-  return storeWrite (rel, blocks, src, false);
+  return storeWrite (rel, blocks, src, true);
 }
 
 extern "C" int native_ufs_store_sync (void)
@@ -2013,17 +2004,7 @@ extern "C" int native_ufs_extra_fault (uint32_t *out)
 // ---- Diagnostic log window (log=1) --------------------------------------------------------------------------
 // The board's log writer (kits/sheng BootLog.c) gets the last kLogReserveBlocks of userdata and the kExportBlocks below them, refused
 // unless the partition holds them clear of the flashed root image plus a 4 MiB guard. Off without the boot argument.
-static unsigned logMode (void)
-{
-  if (kMojitoRamDataOnly) return 0;
-  static int cached = -1;
-  if (cached < 0) {
-    uint32_t value = 0;
-    if (!PE_parse_boot_argn ("log", &value, sizeof (value)) || value > 1) value = 0;
-    cached = static_cast<int> (value);
-  }
-  return static_cast<unsigned> (cached);
-}
+static unsigned logMode (void) { return 0; }
 
 // Returns 1 with the window's first absolute LBA and size in 4096-byte blocks, 0 on refusal (reason in *why, may be null).
 extern "C" int native_ufs_log_open (uint64_t *firstLba, uint64_t *blocks, const char **why)

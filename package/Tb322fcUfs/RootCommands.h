@@ -581,9 +581,7 @@ static IOReturn hostRead4k (uint8_t lun, uint64_t lba, uint32_t blocks, void *ds
 }
 
 // ---- Persistent store and log windows ------------------------------------------------------------------------------
-// The only place this driver writes. At most two windows of 4096-byte LBAs on LUN 0 (the Data store and the diagnostic log),
-// each opened once by its integration after it has proved that the window lies inside the userdata partition and clear of the
-// root image; every write is checked against them again here, so nothing outside them can be written even if a caller is wrong.
+// The persistent profile permits a single verified Data store. The diagnostic log stays closed.
 static bool gStoreOpen = false, gLogOpen = false;
 static uint64_t gStoreFirst = 0, gStoreBlocks = 0, gLogFirst = 0, gLogBlocks = 0;
 
@@ -592,7 +590,7 @@ static EldenDataWindow gEldenDataWindow = { false, 0, 0 };
 
 static bool hostStoreAuthorize (const EldenDataWindow &window)
 {
-  if (kMojitoRamDataOnly) return false;
+  if (!mojitoExactWindow (window.first, window.blocks)) return false;
   if (gStoreOpen || gEldenDataWindow.verified || !window.verified || !window.blocks ||
       window.first > 0xffffffffULL || window.blocks > 0xffffffffULL - window.first)
     return false;
@@ -602,7 +600,6 @@ static bool hostStoreAuthorize (const EldenDataWindow &window)
 
 static bool hostEldenDataCommand (uint8_t lun, const uint8_t *cdb, unsigned length, unsigned direction, uint32_t bytes)
 {
-  if (kMojitoRamDataOnly) return false;
   return eldenDataWriteCommand (
       gStoreOpen && eldenDataWindowMatches (gEldenDataWindow, gStoreFirst, gStoreBlocks),
       gStoreFirst, gStoreBlocks, lun, cdb, length, direction, bytes);
@@ -624,14 +621,14 @@ static bool hostLogOpen (uint64_t first, uint64_t blocks)
 
 static bool hostInWindow (uint64_t lba, uint32_t blocks)
 {
-  if (kMojitoRamDataOnly) return false;
-  if (gStoreOpen && lba >= gStoreFirst && lba - gStoreFirst < gStoreBlocks && blocks <= gStoreBlocks - (lba - gStoreFirst)) return true;
-  return gLogOpen && lba >= gLogFirst && lba - gLogFirst < gLogBlocks && blocks <= gLogBlocks - (lba - gLogFirst);
+  if (!blocks || !mojitoExactWindow (gStoreFirst, gStoreBlocks)) return false;
+  if (gStoreOpen && lba > gStoreFirst && lba - gStoreFirst < gStoreBlocks && blocks <= gStoreBlocks - (lba - gStoreFirst)) return true;
+  return false;
 }
 
 static bool hostStoreOpen (uint64_t first, uint64_t blocks)
 {
-  if (kMojitoRamDataOnly) return false;
+  if (!mojitoExactWindow (first, blocks)) return false;
 #if defined(NATIVE_UFS_READ_ONLY) && NATIVE_UFS_READ_ONLY
 #if defined(ELDEN_UFS_DATA_TAIL) && ELDEN_UFS_DATA_TAIL
   if (!eldenDataWindowMatches (gEldenDataWindow, first, blocks)) return false;
