@@ -1670,6 +1670,7 @@ static uint64_t reserveBlocks (void)
 
 static unsigned storeMode (void)
 {
+  if (kMojitoRamDataOnly) return 0;
   static int cached = -1;
   if (cached < 0) {
     uint32_t value = 0;
@@ -2014,6 +2015,7 @@ extern "C" int native_ufs_extra_fault (uint32_t *out)
 // unless the partition holds them clear of the flashed root image plus a 4 MiB guard. Off without the boot argument.
 static unsigned logMode (void)
 {
+  if (kMojitoRamDataOnly) return 0;
   static int cached = -1;
   if (cached < 0) {
     uint32_t value = 0;

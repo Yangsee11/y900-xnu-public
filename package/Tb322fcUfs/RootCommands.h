@@ -327,7 +327,7 @@ static IOReturn hostScsiIssue (const UfsSlot &slot, uint8_t lun, const uint8_t *
       (dataBytes & 3) || (dataBytes ? !direction : direction)) return kIOReturnBadArgument;
 #if defined(NATIVE_UFS_READ_ONLY) && NATIVE_UFS_READ_ONLY
   const bool readSide = direction != 1 && (cdb[0] == 0 || cdb[0] == 0x12 || cdb[0] == 0x25 || cdb[0] == 0x28 ||
-      (cdbLength == 6 && cdb[0] == 0x1b && !cdb[1] && !cdb[2] && !cdb[3] && cdb[4] == 0x10 && !cdb[5]));
+      (lun == 0xd0 && cdbLength == 6 && cdb[0] == 0x1b && !cdb[1] && !cdb[2] && !cdb[3] && cdb[4] == 0x10 && !cdb[5]));
   if (!readSide
 #if defined(ELDEN_UFS_DATA_TAIL) && ELDEN_UFS_DATA_TAIL
       && !hostEldenDataCommand (lun, cdb, cdbLength, direction, dataBytes)
@@ -592,6 +592,7 @@ static EldenDataWindow gEldenDataWindow = { false, 0, 0 };
 
 static bool hostStoreAuthorize (const EldenDataWindow &window)
 {
+  if (kMojitoRamDataOnly) return false;
   if (gStoreOpen || gEldenDataWindow.verified || !window.verified || !window.blocks ||
       window.first > 0xffffffffULL || window.blocks > 0xffffffffULL - window.first)
     return false;
@@ -601,6 +602,7 @@ static bool hostStoreAuthorize (const EldenDataWindow &window)
 
 static bool hostEldenDataCommand (uint8_t lun, const uint8_t *cdb, unsigned length, unsigned direction, uint32_t bytes)
 {
+  if (kMojitoRamDataOnly) return false;
   return eldenDataWriteCommand (
       gStoreOpen && eldenDataWindowMatches (gEldenDataWindow, gStoreFirst, gStoreBlocks),
       gStoreFirst, gStoreBlocks, lun, cdb, length, direction, bytes);
@@ -622,12 +624,14 @@ static bool hostLogOpen (uint64_t first, uint64_t blocks)
 
 static bool hostInWindow (uint64_t lba, uint32_t blocks)
 {
+  if (kMojitoRamDataOnly) return false;
   if (gStoreOpen && lba >= gStoreFirst && lba - gStoreFirst < gStoreBlocks && blocks <= gStoreBlocks - (lba - gStoreFirst)) return true;
   return gLogOpen && lba >= gLogFirst && lba - gLogFirst < gLogBlocks && blocks <= gLogBlocks - (lba - gLogFirst);
 }
 
 static bool hostStoreOpen (uint64_t first, uint64_t blocks)
 {
+  if (kMojitoRamDataOnly) return false;
 #if defined(NATIVE_UFS_READ_ONLY) && NATIVE_UFS_READ_ONLY
 #if defined(ELDEN_UFS_DATA_TAIL) && ELDEN_UFS_DATA_TAIL
   if (!eldenDataWindowMatches (gEldenDataWindow, first, blocks)) return false;

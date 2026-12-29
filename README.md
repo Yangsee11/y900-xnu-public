@@ -4,9 +4,24 @@ Experimental board support for the SM8750P and arm64e XNU on macOS 27.3
 (26C5035r). This source tree targets the 3840 by 2560 panel. It contains
 the board configuration, driver sources, upstream patches and build tooling.
 
+## revAR equal-split diagnostic kernel
+
+This candidate targets only a 512 GB TB522FU layout with the split at LBA 65160192. The
+boot reader checks both GPT copies, the known Android partition roles,
+and the separate unixnu root before it can plan the macOS volumes.
+The restored Android-only layout has no unixnu partition and will stop.
+Do not reinstall the historical partition table over an existing F2FS.
+The checks cannot determine whether Android data fits a smaller partition.
+
+The diagnostic kernel keeps Data in RAM and closes persistent Data and
+log writes. Normal restart and power-off use distinct PSCI calls.
+Panic and deadline recovery keep their original paths. The legacy
+standalone packer refuses Mojito to protect the Android-first selector.
+No new boot image or hardware validation accompanies this source patch.
+
 ## USB networking
 
-The revAO driver in [Tb322fcUsbCdc](package/Tb322fcUsbCdc) brings up the
+The driver in [Tb322fcUsbCdc](package/Tb322fcUsbCdc) brings up the
 primary USB clock domain, selects device mode, requests the board supplies
 and initializes the eUSB2 repeater and M31 PHY. On cold start the driver
 selects UTMI as the PIPE clock for high-speed operation. It checks for a
@@ -15,6 +30,11 @@ device soft reset and waits for controller readiness before setting up DMA. It r
 stream state before releasing reset. DWC3 presents CDC-NCM and the kernel
 attaches the network interface as 'yusb0'. Hardware enumeration on this
 revision is pending. No remote login or screen sharing service is enabled.
+
+The revAP cold-start guard remains in place. The revAR EP0 code prearms
+SETUP and preserves a pending request through a bus reset. A failed
+interface allocation with no object can retry on a later link epoch.
+The limit is three attempts. A partially attached interface cannot retry.
 
 The driver uses code from [PianoDwc3](https://github.com/lenzhang/UniXNU-xiaomipad8pro/tree/db63836ae7da5cd70731462f93905010d8fcd364/package/PianoDwc3).
 See the [driver license](package/Tb322fcUsbCdc/LICENSE.PianoDwc3), source

@@ -1,4 +1,4 @@
-name: Mojito revAP A830 kernel
+name: Mojito revAR dual boot kernel
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mojito-revap-ncm
+  group: mojito-revar-ncm
   cancel-in-progress: false
 
 env:
@@ -20,7 +20,7 @@ env:
 
 jobs:
   compile:
-    if: github.event.repository.private == false && github.actor == github.repository_owner && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    if: github.event.repository.private == false && github.actor == github.repository_owner && github.ref == 'refs/heads/mojito/revar-dual-20261229' && github.run_attempt == '1'
     runs-on: xcode-27
     timeout-minutes: 12
     steps:
@@ -50,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           shasum -a 256 -c <<'PINS'
-          8062de2df94f48ebcc8085f8fceeb85192f72e302784c2c8e9e3d2d28f863403  board.toml
+          1073571d9932667de6aaa59f9b104ecb4cbc10b5cbcca1903146447db183a132  board.toml
           f4787397721eb42f557c3720354f617f2acb1e2d35de26462d95e7a6c464be40  configs/mojito_macos_defconfig
           f95ba0204d0a768b718a98e6746f05b8a52e4c3586aec25e17b59f7926d6d7dc  package/Tb322fcA830/MojitoA830Policy.hpp
           bd513352bb8e4dca6c38426a2a0581056a67d6762d52d39861c3df35fe6e59d2  package/Tb322fcA830/Tb322fcA830.h
@@ -73,11 +73,11 @@ jobs:
           1157bce33f07cbc1e9b45eb15b501ac1797cf153c70b6f20ee39370dcb918e82  tools/ci_kernel.py
           b9eae615bcc4bfe373043fae5b345cc6409ef29cf63e1515a6dd114866912bb6  upstream.lock.json
           c9a5f486be962cf27999a789fd5ae9184e172af2d2b6c74ae5bf36728647a8e5  package/Tb322fcUsbCdc/tb322fc_panic_diag.h
-          f67e324153089afce35180950c90d545e576b3e10cc084f017bfbefd54afb88f  package/Tb322fcUsbCdc/Dwc3.c
+          42d0488f81e71f57485859f72bf37f2076d863ded5a3aec4021b1b696535667c  package/Tb322fcUsbCdc/Dwc3.c
           d129d74b92ab088f2c6d531d180897ad9640a90afaa635c3bfc1b4ce4bfd5e92  package/Tb322fcUsbCdc/Dwc3.h
           c3b5bc2960852a3a6e3c7cae1f52486e21fd6115e925a3353e10214792ce88fb  package/Tb322fcUsbCdc/LICENSE.PianoDwc3
-          c8fd216349b829f9a92408850fa50995f20b2660a5eaaac91c3af337b5786703  package/Tb322fcUsbCdc/Y9Net.c
-          97ff201df01ecad9ea155bb0977a17c9e3f266d4a80f4eced7f94f51e634d96d  package/Tb322fcUsbCdc/tb322fc_usb_console.c
+          1f65e2c6493527ef5f66b894494f679883589f7e1ec0923acb9cfad3425e6498  package/Tb322fcUsbCdc/Y9Net.c
+          b02adbc5c868b8e4f452278e8420def44425e4aa01c1e38b269c7ae27c83facc  package/Tb322fcUsbCdc/tb322fc_usb_console.c
           e125757718458df8a608a82f037be4d7f022874395fd0fc66793dd1f1d01b224  scripts/build-tb322fc-usb-cdc.py
           25c2fce3a2cfcdf862fc7131a3980b8e418b6253cd52fc7c8ae36b844e2c10e1  patches/xnu/core/0015-tb322fc-panic-diagnostics.patch
           5e7bb84181bf046587e2e2341cf1ce801f751135b254bb14f92d08f55f96b832  patches/xnu/core/series
@@ -97,6 +97,13 @@ jobs:
           759f93ea61c3ad66837d51ecbdfa9dac22d549e45d3f560db528adc346b59580  patches/xnu/core/0017-tb522fu-early-caller.patch
           4f0663e69e8981122ef7ec680b0a732e56a5501791f1abe7a2158733110d580e  package/MojitoTouch/MojitoDisplayGate.hpp
           d42858dabf227c189d89efe2d2c872937c7e5853d44eafca9985aa56297ef6ab  patches/xnu/core/0018-tb522fu-input-ready.patch
+          2772c6f09e5dfb909c5d6daefdfbfd05ca9446ea9645f87e7236dccd0321714a  package/Tb322fcUfs/EldenBuildConfig.h
+          42328f1bc058f9f699801981779689bcedbaf32c31caf87d421dc14c70961540  package/Tb322fcUfs/NativeUfs.cpp
+          c312205deaa2d397b9a5194f5ed00413345491e5f373edb9192e09529f72e2da  package/Tb322fcUfs/RootCommands.h
+          fb6a14f6a9ef69e198d4422d348cca60945d7eb48f9a4ef27b8e656dfe42895e  package/Tb322fcUfs/RootLayout.h
+          7f5e45d6afcfa15d1e44b1252d0ab8de1963470cf52ec166ce2a096bd1925210  scripts/build-tb322fc-source-storage.py
+          0591ec9e35a8265dd0c29be27ea1544c3caea80587b7ba0939b59aca727bf67e  tools/ci_package.py
+          cc634d7c1e89c726fadafe61493bb5be60a627b82b0e9374b9697c0d69e88239  tools/tb322fc_bootargs.py
           PINS
       - name: Fetch the pinned SM8750 driver sources only
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -184,7 +191,7 @@ jobs:
       - name: Require a new native link and both board drivers
         run: |
           set -euo pipefail
-          OUT="$RUNNER_TEMP/revap-result"
+          OUT="$RUNNER_TEMP/revar-result"
           TREE=".work/UniXNU/out/mojito/macos-27.3-26C5035r/mojito_macos/tree"
           KERNEL="$TREE/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf"
           mkdir "$OUT"
@@ -216,12 +223,13 @@ jobs:
           require(report["slot_count"] == 483 and report["guard_slots"] == 185, "display table")
           require(report["owned_slots"] == sorted(json.loads(abi.read_bytes())["methods"].values()) and 461 in report["owned_slots"], "display callback")
           for name, markers in {
+              "libTb322fcSourceStorage.a": [b"GPT mirror header mismatch", b"unexpected Mojito Android or unixnu partition geometry"],
               "libTb322fcGopDisplay.a": [b"y9t\0", b"Y9T info ms=", b"Y9T rgb ms=", b"Y9T send ms=", b"Y9V coverage frame=", b"MojitoDiag", b"v=2 ms="],
               "libTb322fcMacos27Services.a": [b"Y9V KMD rc=", b"Y9V GPU rc=", b"Y9V graphics choice=", b"firmware/gen80000_zap.mbn", b"NativeAdrenoGpuPublished", b"NativeAdrenoMetalDevice", b"AGXAccelerator", b"Y9 NVT ready", b"Mojito Touch Pointer", b"_mojito_touch_start", b"Y9 NVT display gate passed", b"_tb522fu_desktop_running", b"_tb522fu_touch_note", b"TB322FC HidDevice: init failed"],
               "libTb322fcUsbCdc.a": [b"mjuc\0", b"Y9USB t=", b"Y9USB s=", b"Y9LINK ", b"Y9NCM t=", b"_tb522fu_ncm_service", b"Y9SMMU matches=", b"Y9C1 i=", b"Y9RCG i=", b"Y9C2 i=", b"qs=%x/%x/%x", b"usb-session-readback", b"Y9RAIL mask=", b"Y9PHY apid=", b"usb-not-idle\0", b"usb-disabled\0", b"_tb322fc_diag_begin", b"_tb322fc_diag_putc", b"_tb322fc_diag_bindfs", b"_tb522fu_diag_early", b"_tb522fu_touch_phase", b"_tb522fu_exception_location", b"_tb522fu_touch_note"]
           }.items():
               data = (out / "archives" / name).read_bytes()
-              require(all(v in data and v in actual for v in markers), "missing revAP markers in " + name)
+              require(all(v in data and v in actual for v in markers), "missing revAR markers in " + name)
           summary = {
               "board": "mojito", "model": "TB522FU", "stage": "A9-UFS-MojitoA830",
               "build_revision": os.environ["GITHUB_SHA"],
@@ -234,7 +242,7 @@ jobs:
           require(not any(p.is_symlink() for p in nodes) and all(p.is_file() or p.is_dir() for p in nodes), "links or special files")
           require({p.relative_to(out).as_posix() for p in nodes if p.is_file()} == expected and len(expected) == 9, "unexpected artifact files")
           require(sum(f.stat().st_size for f in nodes if f.is_file()) < 80*1024*1024, "artifact too large")
-          print("Verified revAP native link", len(actual), digest(kernel))
+          print("Verified revAR native link", len(actual), digest(kernel))
           PY
       - name: Seal the validated output to the local recipient
         env:
@@ -250,7 +258,7 @@ jobs:
           if not cert.startswith(b'-----BEGIN CERTIFICATE-----') or len(cert) > 4096:
               raise SystemExit('Missing build recipient certificate')
           Path('recipient.pem').write_bytes(cert)
-          root = Path('revap-result')
+          root = Path('revar-result')
           files = sorted(p for p in root.rglob('*') if p.is_file())
           if len(files) != 9 or any(p.is_symlink() for p in files):
               raise SystemExit('Unexpected output set')
@@ -264,7 +272,7 @@ jobs:
       - name: Upload only the sealed result
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: mojito-revap-sealed-${{ github.run_id }}-${{ github.run_attempt }}
+          name: mojito-revar-sealed-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/kernel.p7m
           if-no-files-found: error
           retention-days: 1

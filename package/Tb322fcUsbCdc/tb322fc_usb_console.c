@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
-/* TB522FU revAM. USB 2.0 CDC-NCM only. Panic reporting remains local.
+/* TB522FU PC candidate. USB 2.0 CDC-NCM only. Panic reporting remains local.
  * One CPU polls the gadget from the worker. No console byte or command
  * travels on network endpoints. The BSD side starts after the GUI is up. */
 #include <stdbool.h>
@@ -2026,6 +2026,7 @@ worker(void *arg, wait_result_t wr_)
 extern int (*PE_halt_restart)(unsigned int type);
 #define TB322FC_PE_HALT_CPU    0
 #define TB322FC_PE_RESTART_CPU 1
+#define MOJITO_PSCI_SYSTEM_OFF 0x84000008ULL
 
 static int
 tb322fc_halt_restart(unsigned int type)
@@ -2033,14 +2034,24 @@ tb322fc_halt_restart(unsigned int type)
 	if (type != TB322FC_PE_HALT_CPU && type != TB322FC_PE_RESTART_CPU) {
 		return -1;
 	}
+	/* A normal reboot goes to the platform's boot selector. Never set a
+	 * bootloader reason here. Panic and explicit diagnostic timeouts have
+	 * independent reset paths. The platform may reject the PSCI request. */
+	if (__atomic_exchange_n(&in_reset, 1, __ATOMIC_ACQ_REL)) return -1;
 	int owned = 0;
-	in_reset = 1;
 	if (capture) {
 		for (unsigned i = 0; i < 1000 && !(owned = trylock(&dev_lock)); i++) {
 			spin_us(100);
 		}
 	}
-	reset_to_fastboot(type == TB322FC_PE_HALT_CPU ? "halt" : "restart", owned);
+	const int irq = ml_set_interrupts_enabled(FALSE);
+	const uint64_t fn = type == TB322FC_PE_HALT_CPU ? MOJITO_PSCI_SYSTEM_OFF : ELDEN_PSCI_RESET;
+	(void)smc4(fn, 0, 0, NULL);
+	/* Success cannot return. Restore only the state acquired by this call. */
+	if (owned) unlock(&dev_lock);
+	if (!panic_once && !reset_once) __atomic_store_n(&in_reset, 0, __ATOMIC_RELEASE);
+	(void)ml_set_interrupts_enabled(irq);
+	return -1;
 }
 
 void

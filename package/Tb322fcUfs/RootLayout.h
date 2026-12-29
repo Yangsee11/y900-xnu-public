@@ -1,5 +1,5 @@
 #ifndef TB322FC_ROOT_PARTITION
-#define TB322FC_ROOT_PARTITION "userdata"
+#define TB322FC_ROOT_PARTITION "unixnu"
 #endif
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #pragma once
@@ -7,7 +7,7 @@
 // ---- LUN 0 GPT and the root-image manifest -------------------------------------------------
 struct RootWindow {
   char name[32];
-  uint64_t offset;   // bytes from the start of the userdata partition
+  uint64_t offset;   // bytes from the start of unixnu
   uint64_t size;     // bytes
   uint8_t sha256[32];
 };
@@ -59,16 +59,61 @@ static bool rootEntryUsed (const uint8_t *entry)
   return used != 0;
 }
 
-// Find the exact selected name in LUN 0's primary GPT (4096-byte sectors), then read the
-// manifest at its first block. Read-only. Returns false only if the GPT itself is unusable.
-static bool findRootLayout (RootLayout *layout, const char **why, const char *wanted = "userdata",
+// TB522FU uses a dedicated root partition. Validate both GPT copies before
+// looking for SHNGROOT. The Android filesystem is never opened by this parser.
+static bool mojitoGptName (const uint8_t *entry, const char *name)
+{
+  const size_t len = strnlen (name, 36);
+  if (!len || len >= 36) return false;
+  for (size_t i = 0; i < 36; ++i) {
+    const uint8_t expected = i < len ? static_cast<uint8_t> (name[i]) : 0;
+    if (entry[56 + i * 2] != expected || entry[57 + i * 2]) return false;
+  }
+  return true;
+}
+
+static bool mojitoCanonicalLabel (const uint8_t *entry)
+{
+  bool ended = false;
+  if (!entry[56]) return false;
+  for (unsigned i = 0; i < 36; ++i) {
+    const uint8_t c = entry[56 + 2 * i];
+    if (entry[57 + 2 * i]) return false;
+    if (!c) ended = true;
+    else if (ended || !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false;
+  }
+  return ended;
+}
+
+// This diagnostic artifact is scoped to the equal-split 512 GB TB522FU only.
+// Identical GPT copies cannot prove that a renamed Android partition is a
+// macOS volume. Bind the roles and boundaries to the previously read layout.
+static bool mojitoKnownLayout (const uint8_t *entries, uint32_t count)
+{
+  struct Role { uint32_t number; const char *name; uint64_t begin, end; };
+  static constexpr Role roles[] = {
+    { 9,  "super",       9864,     6039176 },
+    { 12, "metadata",    6039208,  6055592 },
+    { 15, "dataext_b",   6317736,  6448808 },
+    { 16, "userdata",    6448808, 65160192 },
+    { 17, "unixnu",     65160192,123871227 },
+  };
+  if (count < 17) return false;
+  for (const Role &role : roles) {
+    const uint8_t *e = entries + 128 * (role.number - 1);
+    if (!rootEntryUsed (e) || !mojitoGptName (e, role.name) ||
+        le64 (e + 32) != role.begin || le64 (e + 40) != role.end - 1) return false;
+  }
+  return true;
+}
+
+static bool findRootLayout (RootLayout *layout, const char **why, const char *wanted = "unixnu",
                             uint64_t lastLba = UINT32_MAX)
 {
   gRootDiagnostic.stage = "GPT header";
   bzero (layout, sizeof (*layout));
-  size_t nameLength = wanted ? strnlen (wanted, 36) : 0;
-  if (!nameLength || nameLength == 36) {
-    *why = "invalid root partition name";
+  if (gRootLun != 0 || !wanted || strnlen (wanted, 7) != 6 || memcmp (wanted, "unixnu", 6)) {
+    *why = "Mojito requires LUN 0 unixnu";
     return false;
   }
   if (!gScratch) {
@@ -106,10 +151,35 @@ static bool findRootLayout (RootLayout *layout, const char **why, const char *wa
     return false;
   }
   uint32_t blocks = (count * 128 + 4095) / 4096;
+  // Validate the physical table locations *before* following either
+  // array pointer. A CRC alone does not establish the correct address.
+  if (backup != 123871231 || first != 6 || last != backup - 5 ||
+      entriesLba != 2 || !rootEntryUsed (gScratch + 56)) {
+    *why = "unrecognized Mojito LUN 0 geometry";
+    return false;
+  }
   // This path uses READ(10), so reject geometry beyond its actual LBA range.
-  if (first < entriesLba + blocks || last < first || backup <= last || backup > UINT32_MAX || backup > lastLba ||
+  if (first < entriesLba + blocks || last < first || backup <= last || backup >= UINT32_MAX || backup != lastLba ||
       backup - last <= blocks) {
     *why = "GPT usable range";
+    return false;
+  }
+  // Keep the primary header and table in the first half of the existing
+  // allocation. Never read a backup pointer outside the reported capacity.
+  static_assert (kDataMax >= 2 * 4 * 4096, "GPT mirror scratch");
+  uint8_t *mirror = gScratch + 4 * 4096;
+  gRootDiagnostic.stage = "GPT mirror header";
+  if (headerBytes != 92 || hostRead4k (gRootLun, backup, 1, mirror) != kIOReturnSuccess ||
+      memcmp (gScratch, mirror, 16) || le32 (mirror + 20) ||
+      rootCrc32 (mirror, 92, true) != le32 (mirror + 16) ||
+      le64 (mirror + 24) != backup || le64 (mirror + 32) != 1 ||
+      memcmp (gScratch + 40, mirror + 40, 32) || memcmp (gScratch + 80, mirror + 80, 12)) {
+    *why = "GPT mirror header mismatch";
+    return false;
+  }
+  const uint64_t mirrorEntries = le64 (mirror + 72);
+  if (mirrorEntries != backup - 4 || mirrorEntries <= last || mirrorEntries > backup - blocks) {
+    *why = "GPT mirror array position";
     return false;
   }
   gRootDiagnostic.stage = "GPT entries";
@@ -121,10 +191,21 @@ static bool findRootLayout (RootLayout *layout, const char **why, const char *wa
     *why = "GPT entries CRC";
     return false;
   }
+  if (hostRead4k (gRootLun, mirrorEntries, blocks, mirror) != kIOReturnSuccess ||
+      rootCrc32 (mirror, count * 128) != entriesCrc || memcmp (gScratch, mirror, count * 128)) {
+    *why = "GPT mirror entries mismatch";
+    return false;
+  }
   bool found = false;
+  uint32_t androidCount = 0;
+  uint64_t androidLast = 0;
   for (uint32_t index = 0; index < count; index++) {
     const uint8_t *entry = gScratch + index * 128;
     if (!rootEntryUsed (entry)) continue;
+    if (!rootEntryUsed (entry + 16) || !mojitoCanonicalLabel (entry)) {
+      *why = "invalid GPT unique ID or label";
+      return false;
+    }
     uint64_t entryFirst = le64 (entry + 32), entryLast = le64 (entry + 40);
     if (entryFirst < first || entryLast < entryFirst || entryLast > last) {
       *why = "GPT partition bounds";
@@ -132,19 +213,21 @@ static bool findRootLayout (RootLayout *layout, const char **why, const char *wa
     }
     for (uint32_t prior = 0; prior < index; ++prior) {
       const uint8_t *other = gScratch + prior * 128;
+      if (rootEntryUsed (other) && (!memcmp (entry + 16, other + 16, 16) ||
+          !memcmp (entry + 56, other + 56, 72))) {
+        *why = "duplicate GPT unique ID or label";
+        return false;
+      }
       if (rootEntryUsed (other) && entryFirst <= le64 (other + 40) && le64 (other + 32) <= entryLast) {
         *why = "GPT partition overlap";
         return false;
       }
     }
-    bool match = true;
-    for (unsigned c = 0; c <= nameLength; c++) {
-      if (entry[56 + 2 * c] != static_cast<uint8_t> (wanted[c]) || entry[57 + 2 * c] != 0) {
-        match = false;
-        break;
-      }
+    if (mojitoGptName (entry, "userdata")) {
+      ++androidCount;
+      androidLast = entryLast;
     }
-    if (match) {
+    if (mojitoGptName (entry, wanted)) {
       if (found) {
         *why = "duplicate root partition";
         return false;
@@ -156,6 +239,10 @@ static bool findRootLayout (RootLayout *layout, const char **why, const char *wa
   }
   if (!found || layout->userdataLast < layout->userdataFirst) {
     *why = "no selected root partition";
+    return false;
+  }
+  if (androidCount != 1 || androidLast + 1 != layout->userdataFirst || !mojitoKnownLayout (gScratch, count)) {
+    *why = "unexpected Mojito Android or unixnu partition geometry";
     return false;
   }
   gRootDiagnostic.first = layout->userdataFirst;

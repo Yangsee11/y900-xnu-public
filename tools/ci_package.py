@@ -18,6 +18,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 from build_boot_shim import UEFI_SIZE, build_shim
@@ -26,6 +27,14 @@ from tb322fc_bootargs import check_bootargs, load_bootargs
 
 ROOT = Path(__file__).resolve().parents[1]
 BOOT_PARTITION_MAX_BYTES = 100_663_296  # 96 MiB exact boot_a / boot_b ceiling
+
+
+def refuse_standalone_mojito() -> None:
+    # This inherited single-OS utility does not carry the Android kernel
+    # or the default-to-Android selector. Never offer it for the Y900.
+    board = tomllib.loads((ROOT / "board.toml").read_text(encoding="utf-8"))["board"]
+    if board.get("model_id") == "TB522FU" or board.get("name") == "mojito":
+        raise SystemExit("TB522FU requires a combined Android-first selector. Standalone packaging disabled.")
 
 
 def run(cmd: list[str]) -> None:
@@ -99,6 +108,7 @@ def build_fat_payload(
     root_partition: str,
     extra_args: list[str] | None = None,
 ) -> None:
+    refuse_standalone_mojito()
     args = [
         f"tb322fc-root-partition={root_partition}" if a.startswith("tb322fc-root-partition=") else a
         for a in load_bootargs()
@@ -145,17 +155,6 @@ def build_fat_payload(
             *(["initrd = \"Payloads/scratch-data.img\""] if initrd_line else []),
             f'args = "{boot_args_str}"',
         ]
-        if data_dbr and data_dbr.is_file():
-            lines += [
-                "",
-                "[[entry]]",
-                'id = "install"',
-                'title = "Initialize macOS Data and boot"',
-                'type = "xnu"',
-                'path = "Payloads/kernel.macho"',
-                'initrd = "Payloads/scratch-data.img"',
-                f'args = "{boot_args_str} data-reset=1"',
-            ]
         lines += [
             "",
             "[[entry]]",
@@ -193,6 +192,7 @@ def build_fat_payload(
 
 
 def main() -> None:
+    refuse_standalone_mojito()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mu", type=Path, required=True)
     parser.add_argument("--fd", type=Path, required=True)

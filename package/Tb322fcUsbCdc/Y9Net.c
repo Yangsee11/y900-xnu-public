@@ -137,8 +137,9 @@ static errno_t y9_ioctl(ifnet_t ifp, unsigned long cmd, void *arg)
     }
 }
 
-static int y9_attach(void)
+static int y9_attach(bool *can_retry)
 {
+    *can_retry=false;
     struct ifnet_init_eparams a;
     memset(&a,0,sizeof(a));
     a.ver=IFNET_INIT_CURRENT_VERSION; a.len=sizeof(a);
@@ -151,7 +152,12 @@ static int y9_attach(void)
     a.broadcast_addr=bc; a.broadcast_len=sizeof(bc);
     ifnet_t p=NULL;
     int rc=ifnet_allocate_extended(&a,&p);
-    if (rc) return rc;
+    if (rc) {
+        /* Never reuse an interface that might still be detaching. */
+        *can_retry=(p==NULL);
+        return rc;
+    }
+    if (!p) return EINVAL;
     if ((rc=ifnet_set_addrlen(p,6)) || (rc=ifnet_set_hdrlen(p,14)) ||
         (rc=ifnet_set_mtu(p,1500)) ||
         (rc=ifnet_set_flags(p,IFF_BROADCAST|IFF_MULTICAST|IFF_SIMPLEX,0xffff)) ||
@@ -189,10 +195,17 @@ static void y9_deliver(const struct y9pkt *p)
 
 void tb522fu_ncm_service(bool bsd_ready)
 {
-    static bool tried;
-    if (!tried && bsd_ready && GET(online)) {
-        tried=true;
-        attach_rc=y9_attach();
+    /* Only this worker creates the BSD interface. After an allocation
+     * failure with no object, permit one new try on a later link epoch.
+     * No retry in the 1 ms poll loop, after attach, or beyond three tries. */
+    static bool can_retry=true;
+    static unsigned attempts;
+    static uint32_t tried_epoch;
+    if (!GET(attached) && bsd_ready && GET(online) && can_retry && attempts<3 &&
+        (!attempts || tried_epoch!=GET(session))) {
+        tried_epoch=GET(session);
+        ++attempts;
+        attach_rc=y9_attach(&can_retry);
     }
     if (!GET(attached)) return;
     unsigned up=GET(online);

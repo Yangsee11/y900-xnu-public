@@ -36,7 +36,7 @@ enum ncm_pending { P_NONE, P_ALT, P_SIZE, P_FILTER, P_CONFIG };
 enum control_state {
     CTRL_SETUP, CTRL_IN_WAIT, CTRL_IN_ACTIVE, CTRL_OUT_WAIT, CTRL_OUT_ACTIVE,
     CTRL_STATUS_IN_WAIT, CTRL_STATUS_IN_ACTIVE, CTRL_STATUS_OUT_WAIT,
-    CTRL_STATUS_OUT_ACTIVE
+    CTRL_STATUS_OUT_ACTIVE, CTRL_SETUP_PENDING
 };
 
 enum stop_state { STOP_IDLE, STOP_PENDING, STOP_COMPLETE };
@@ -611,7 +611,20 @@ static int control_not_ready(struct dwc3 *d, unsigned ep, unsigned status)
 {
     uint32_t status_type = d->control_three_stage ? DWC3_TRBCTL_CONTROL_STATUS3 :
                                                   DWC3_TRBCTL_CONTROL_STATUS2;
+    /* A not-ready while the controller still owns an active transfer does
+     * not request a new TRB. Use only the stage bits below. */
+    if (status & DEPEVT_STATUS_TRANSFER_ACTIVE) return 0;
+    status &= 3u;
     switch (d->control_state) {
+    case CTRL_SETUP:
+        /* The controller still expects a stage for a missed request. A
+         * STALL restores SETUP without replacing the existing receive TRB. */
+        if (d->active[0] && !d->active[1] &&
+            (status == DEPEVT_STATUS_CONTROL_DATA || status == DEPEVT_STATUS_CONTROL_STATUS))
+            return ep_command(d, 0, DWC3_DEPCMD_SETSTALL, 0, 0, 0);
+        return 0;
+    case CTRL_SETUP_PENDING:
+        return status == DEPEVT_STATUS_CONTROL_STATUS ? stall(d) : 0;
     case CTRL_IN_WAIT:
         if (ep != 1 || status != DEPEVT_STATUS_CONTROL_DATA) return 0;
         d->control_state = CTRL_IN_ACTIVE;
@@ -689,21 +702,27 @@ static int pump(struct dwc3 *d)
 }
 static int device_event(struct dwc3 *d, unsigned event)
 {
-    unsigned i, speed;
+    unsigned speed;
     trace(d, DWC3_TRACE_DEVICE_EVENT, event, rd(d, DWC3_DSTS));
     if (event == DWC3_DEVT_USBRST || event == DWC3_DEVT_DISCONN) {
+        const bool reset = event == DWC3_DEVT_USBRST;
+        const bool keep = reset && d->control_state == CTRL_SETUP &&
+                          d->active[0] && !d->active[1];
         d->configured = 0;
         ncm_down(d);
+        /* A new SET_ADDRESS can already be in the SETUP TRB when software
+         * sees USBRST. Preserve it even if HWO has cleared. Release an
+         * interrupted control request before ending the bulk transfers. */
+        if (!keep) {
+            if (end_transfer(d, 0) || end_transfer(d, 1)) return -4;
+            if (reset) {
+                int rc = d->control_state == CTRL_SETUP ? setup_phase(d) : stall(d);
+                if (rc) return rc;
+            } else d->control_state = CTRL_SETUP;
+        }
         if (end_noncontrol(d)) return -4;
-        /* EP0 SETUP/STATUS have special hardware rules; only an active DATA
-         * transfer needs ENDTRANSFER before resetting the control state. */
-        if (d->control_state == CTRL_IN_ACTIVE && end_transfer(d, 1)) return -4;
-        if (d->control_state == CTRL_OUT_ACTIVE && end_transfer(d, 0)) return -4;
-        for (i = 0; i < EP_COUNT; i++) d->active[i] = 0;
         wr(d, DWC3_DALEPENA, 3);
         wr(d, DWC3_DCFG, rd(d, DWC3_DCFG) & ~DWC3_DCFG_DEVADDR_MASK);
-        d->control_state = CTRL_SETUP;
-        /* The next CONNECTDONE arms a new SETUP transfer. */
         return 0;
     }
     if (event == DWC3_DEVT_CONNECTDONE) {
@@ -716,7 +735,8 @@ static int device_event(struct dwc3 *d, unsigned event)
             configure_ep(d, 1, DWC3_DEPCMD_TYPE_CONTROL, 64, 1) ||
             configure_ep(d, EP_IN, DWC3_DEPCMD_TYPE_BULK, d->packet_size, 1) ||
             configure_ep(d, EP_OUT, DWC3_DEPCMD_TYPE_BULK, d->packet_size, 1)) return -4;
-        return setup_phase(d);
+        return d->control_state == CTRL_SETUP && !d->active[0] && !d->active[1]
+                   ? setup_phase(d) : 0;
     }
     if (event == DWC3_DEVT_EVNTOVERFLOW || event == DWC3_DEVT_ERRTICERR) return -7;
     return 0;
@@ -738,11 +758,21 @@ static int handle_event(struct dwc3 *d, uint32_t event)
     if (type == DWC3_DEPEVT_XFERCOMPLETE) {
         if (!d->active[ep]) return 0;
         sync(d, trb(d, ep), 64, DWC3_FROM_DEVICE);
+        /* Keep ownership of a replacement TRB on stale completions.
+         * A reported bus fault still stops polling and drops the link. */
+        if (trb(d, ep)->ctrl & DWC3_TRB_CTRL_HWO)
+            return (status & DEPEVT_STATUS_BUSERR) ? -8 : 0;
         residual = trb(d, ep)->size & DWC3_TRB_SIZE_MASK;
         d->active[ep] = 0;
         if (status & DEPEVT_STATUS_BUSERR) return -8;
-        if (ep < 2 && DWC3_TRB_SIZE_TRBSTS(trb(d, ep)->size) == DWC3_TRBSTS_SETUP_PENDING)
+        if (ep < 2 && DWC3_TRB_SIZE_TRBSTS(trb(d, ep)->size) == DWC3_TRBSTS_SETUP_PENDING) {
+            if (d->control_state == CTRL_IN_ACTIVE || d->control_state == CTRL_OUT_ACTIVE) {
+                d->pending = P_NONE;
+                d->control_state = CTRL_SETUP_PENDING;
+                return 0;
+            }
             return setup_phase(d);
+        }
         if (ep < 2) return control_complete(d, ep, residual);
         if (ep == EP_OUT) {
             uint32_t armed = d->out_length;
@@ -763,7 +793,8 @@ static int handle_event(struct dwc3 *d, uint32_t event)
             d->zlp_pending = d->in_length != 0 && d->in_length < d->in_max &&
                              (d->in_length % d->packet_size) == 0;
         }
-    } else if (type == DWC3_DEPEVT_XFERNOTREADY && !d->active[ep] && ep < 2) {
+    } else if (type == DWC3_DEPEVT_XFERNOTREADY && ep < 2 &&
+               (!d->active[ep] || d->control_state == CTRL_SETUP)) {
         return control_not_ready(d, ep, status);
     }
     return 0;
@@ -853,6 +884,10 @@ fail:
 int dwc3_start(struct dwc3 *d)
 {
     if (!d || !d->initialized || d->failed || d->stop_state != STOP_IDLE) return -1;
+    if (d->running) return 0;
+    /* Arm EP0 before announcing attachment to the host. */
+    int rc = setup_phase(d);
+    if (rc) { d->failed = rc; return rc; }
     wr(d, DWC3_DCTL, rd(d, DWC3_DCTL) | DWC3_DCTL_RUN_STOP);
     d->running = 1; return 0;
 }

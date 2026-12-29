@@ -4,13 +4,15 @@
 from __future__ import annotations
 
 import argparse
-import sys
+import re
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD_TOML = ROOT / "board.toml"
-MAX_COMMAND_LINE_BYTES = 1000  # DarwinBoot CommandLine hard cap is 1023 bytes
+# DarwinBoot caps CommandLine at 1023 bytes and each formatted TOML line
+# at 1022. The literal 'args = ""' consumes nine bytes.
+MAX_COMMAND_LINE_BYTES = min(1023, 1022 - len('args = ""'))
 
 REQUIRED_FLAGS = (
     "use_contiguous_hint=0",
@@ -25,7 +27,9 @@ REQUIRED_FLAGS = (
     "disable-watchdogd=1",
     "aks=1",
     "no-lc=1",
-    "tb322fc-gop=1",
+    "mojito-gop=1",
+    "window-auto=0",
+    "data-persist=0",
 )
 
 
@@ -38,15 +42,25 @@ def load_bootargs() -> list[str]:
 
 
 def check_bootargs(args: list[str], *, require_storage: bool = True) -> str:
+    if not require_storage:
+        raise SystemExit("TB522FU requires source storage and a verified root")
+    fields = {}
+    for item in args:
+        if not isinstance(item, str) or not re.fullmatch(r"[-A-Za-z0-9_.]+(?:=[-A-Za-z0-9_.,/+]+)?", item):
+            raise SystemExit("invalid boot-arg token")
+        key, _, value = item.partition("=")
+        if key in fields:
+            raise SystemExit(f"duplicate boot-arg key {key}")
+        fields[key] = value
+    if fields.get("tb322fc-root-partition", "unixnu") != "unixnu":
+        raise SystemExit("the compiled Mojito root is unixnu")
+    if any(key in fields for key in ("data-reset", "log", "autoreset")):
+        raise SystemExit("diagnostic policy forbids persistent writes and timed reset")
     joined = " ".join(args)
     raw_len = len(joined.encode("ascii"))
     if raw_len > MAX_COMMAND_LINE_BYTES:
         raise SystemExit(f"boot-args too long: {raw_len} > {MAX_COMMAND_LINE_BYTES} bytes")
-    if len(set(args)) != len(args):
-        raise SystemExit("duplicate entries detected in [payload].kernel_args")
     for req in REQUIRED_FLAGS:
-        if not require_storage and req == "native-source-storage=1":
-            continue
         if req not in args:
             raise SystemExit(f"missing required boot-arg: {req}")
     return joined

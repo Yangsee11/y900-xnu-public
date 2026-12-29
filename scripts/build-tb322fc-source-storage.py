@@ -75,7 +75,15 @@ def prepare_root_anchor(device: Path, tree: Path, framework: Path, output: Path)
     return anchor
 
 
+def mojito_root_partition(environment) -> str:
+    value = environment.get("TB322FC_ROOT_PARTITION", "unixnu")
+    if value != "unixnu":
+        raise SystemExit("TB522FU requires a dedicated unixnu partition")
+    return value
+
+
 def main() -> None:
+    root_part = mojito_root_partition(os.environ)
     device, tree, framework, _ = resolve_context()
     headers = load_helper("prepare_storage_headers", framework / "scripts/prepare-storage-headers.py")
     target = load_helper("kernel_target", framework / "scripts/kernel_target.py")
@@ -124,7 +132,6 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
 
     ufs_dir = device / "package/Tb322fcUfs"
     ss_dir = device / "package/Tb322fcSourceStorage"
-    root_part = os.environ.get("TB322FC_ROOT_PARTITION", "unixnu")
 
     includes = [
         output,
