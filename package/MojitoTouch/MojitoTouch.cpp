@@ -35,17 +35,17 @@ extern "C" unsigned int tb522fu_desktop_running(void);
 extern "C" void tb522fu_touch_note(unsigned int);
 namespace {
 static inline void phase(unsigned n){tb522fu_touch_phase(n);}
-static bool waitForDisplay(){
+static unsigned waitForDisplay(){
     mojito_display::Gate gate{};
     IOSleep(45000);
     for(unsigned tick=45;tick<480;tick+=2){
         const auto copies=__atomic_load_n(&native_legacy_swapstat[7],__ATOMIC_RELAXED);
         const auto flips=__atomic_load_n(&native_legacy_swapstat[9],__ATOMIC_RELAXED);
         const unsigned desktop=tb522fu_desktop_running();
-        if(gate.update(tick,copies,flips,desktop))return true;
+        if(gate.update(tick,copies,flips,desktop))return gate.session;
         IOSleep(2000);
     }
-    return false;
+    return 0;
 }
 static void reportStop(unsigned code){
     phase(1000u+code);
@@ -251,13 +251,14 @@ struct Output {
 };
 void work(void *){
     phase(1);
-    if(!waitForDisplay()){
+    const unsigned route=waitForDisplay();
+    if(!route){
         reportStop(20);
         printf("Y9 NVT no display progress, skip input\n");
         IOExitThread();
         return;
     }
-    printf("Y9 NVT display gate passed\n");
+    printf("Y9 NVT display gate passed path=%u\n",route);
     phase(3);
     Port port{};
     Output out{};

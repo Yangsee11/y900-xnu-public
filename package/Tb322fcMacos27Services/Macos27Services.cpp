@@ -213,7 +213,11 @@ extern "C" void native_tb322fc_services_start(void)
     const auto graphics=selectedGpu();
     printf("Y9V graphics choice=%u\n",(unsigned)graphics);
     if (graphics==mojito830::Hardware) { native_tb322fc_a830_start(); mojito_touch_start(); }
-    else if (graphics==mojito830::Software) (void)startSoftGpu(resources);
+    else if (graphics==mojito830::Software) {
+        (void)startSoftGpu(resources);
+        // Honor the same explicit y9p argument and display check on both paths.
+        mojito_touch_start();
+    }
 
     if (tb322fc_ethernet_probe) {
         tb322fc_ethernet_probe();

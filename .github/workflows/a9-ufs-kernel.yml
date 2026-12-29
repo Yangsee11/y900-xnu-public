@@ -1,4 +1,4 @@
-name: Mojito revAR3 early Data attachment
+name: Mojito revAR4 touch during setup and login
 
 on:
   workflow_dispatch:
@@ -63,7 +63,7 @@ jobs:
           a0520c38524f4bf3df27bfd519d80d8a90b212ef420bac8da94168b08905eca5  package/Tb322fcGopDisplay/GopDisplaySupport.cpp
           8734657e56af7b6487abed035b773acba43faa4b4299d06ec44cab7d75e6d37e  package/Tb322fcGopDisplay/MojitoCoverage.hpp
           4dda9af27f1d50ef319dfff8b31f32f2517d12ca1c24cc9e7aa1bca560fb85fb  package/Tb322fcGopDisplay/MojitoFrameProbe.inc
-          b84365ca866fec4bcd901074f18b01b7ed7c4bb3b457b0abab2d7a2a7c1dc3d2  package/Tb322fcMacos27Services/Macos27Services.cpp
+          2cb014c2a38523dced8e2e8c20a0fe1f5b29d38bedbfb59b48a92dbfa09b0c49  package/Tb322fcMacos27Services/Macos27Services.cpp
           b44b6d0b9e5f370326fb1a31ad7a85c8dac530f0f8ce6d87b7ba360f62274530  package/Tb322fcMacos27Services/Tb322fcAddonFw.cpp
           152803ec23d53f71ba525c305d8471f5ff951353247848dcf03d4b06a2c9f73b  scripts/build-tb322fc-a830.py
           a81ece292a0b73db00db39c5efb96849b7a4327811549471da54844052a33662  scripts/build-tb322fc-gop-display.py
@@ -90,13 +90,13 @@ jobs:
           0c8c08b6f21d73d4fdfe5e4dea0df94e7459fc843ddc41cdfa9bf3b13e997ee5  package/MojitoTouch/MojitoPointer.h
           0b5fc8435afae629de26f59d7363414bcc41fdd513f213b84c3228f919f66f39  package/MojitoTouch/MojitoReport.h
           78ee24dd626d6f34acd974b61553db2d95509a454d9f67a44b524388d888ccc5  package/MojitoTouch/MojitoSession.hpp
-          b49de091c32b93fb37864fc4b35b3a18e0b1bfe8734506abbf968f241e01b5be  package/MojitoTouch/MojitoTouch.cpp
+          813f6609dd9630d447bfd19b529b4eb2e01f17dfc4a49346b9df112987cba4c0  package/MojitoTouch/MojitoTouch.cpp
           d1b7d7b90da182645bcef6610c0cb95fe496df41c7a76df2428215fae23c69b8  package/MojitoTouch/Tb322fcHidDevice.cpp
           0de3b1ee4d7c5736fb97c19e6d1b43c2b7eac87a56776cfa8d995cc089a7c231  package/MojitoTouch/Tb322fcHidDevice.h
           520eb3c65c92706ade21a08d07afe4f55b8e1279e5fc78f4f31c07db6a064f33  package/MojitoTouch/Tb322fcHidSlots.h
           759f93ea61c3ad66837d51ecbdfa9dac22d549e45d3f560db528adc346b59580  patches/xnu/core/0017-tb522fu-early-caller.patch
-          4f0663e69e8981122ef7ec680b0a732e56a5501791f1abe7a2158733110d580e  package/MojitoTouch/MojitoDisplayGate.hpp
-          d42858dabf227c189d89efe2d2c872937c7e5853d44eafca9985aa56297ef6ab  patches/xnu/core/0018-tb522fu-input-ready.patch
+          beef08a38db89efbff85c7be3d5f02ed91e066d64ac391c46585978c1bb0e2f3  package/MojitoTouch/MojitoDisplayGate.hpp
+          4e13dcec9e67dd092cc23b6c03d713d30b02a3ff5c510f4c4f0c4b4e845b482e  patches/xnu/core/0018-tb522fu-input-ready.patch
           40972177fd2e38485f4517aa5633882e83d858fdd38dbaecf334cda5492de745  package/Tb322fcUfs/EldenBuildConfig.h
           908b1aed47861b4887d6891ce446fd86f0927c1f71716ff08012b2a1dec2824d  package/Tb322fcUfs/EldenDataWindow.h
           2614a03bbf0a3eae66db98862d9ba46ec0c70c7b809b0467c1ee529641124f87  package/Tb322fcUfs/NativeUfs.cpp
@@ -226,7 +226,7 @@ jobs:
           for name, markers in {
               "libTb322fcSourceStorage.a": [b"GPT mirror header mismatch", b"unexpected Mojito Android or unixnu partition geometry"],
               "libTb322fcGopDisplay.a": [b"y9t\0", b"Y9T info ms=", b"Y9T rgb ms=", b"Y9T send ms=", b"Y9V coverage frame=", b"MojitoDiag", b"v=2 ms="],
-              "libTb322fcMacos27Services.a": [b"Y9V KMD rc=", b"Y9V GPU rc=", b"Y9V graphics choice=", b"firmware/gen80000_zap.mbn", b"NativeAdrenoGpuPublished", b"NativeAdrenoMetalDevice", b"AGXAccelerator", b"Y9 NVT ready", b"Mojito Touch Pointer", b"_mojito_touch_start", b"Y9 NVT display gate passed", b"_tb522fu_desktop_running", b"_tb522fu_touch_note", b"TB322FC HidDevice: init failed"],
+              "libTb322fcMacos27Services.a": [b"Y9V KMD rc=", b"Y9V GPU rc=", b"Y9V graphics choice=", b"firmware/gen80000_zap.mbn", b"NativeAdrenoGpuPublished", b"NativeAdrenoMetalDevice", b"AGXAccelerator", b"Y9 NVT ready", b"Mojito Touch Pointer", b"_mojito_touch_start", b"Y9 NVT display gate passed path=%u", b"_tb522fu_desktop_running", b"_tb522fu_touch_note", b"TB322FC HidDevice: init failed"],
               "libTb322fcUsbCdc.a": [b"mjuc\0", b"Y9USB t=", b"Y9USB s=", b"Y9LINK ", b"Y9NCM t=", b"_tb522fu_ncm_service", b"Y9SMMU matches=", b"Y9C1 i=", b"Y9RCG i=", b"Y9C2 i=", b"qs=%x/%x/%x", b"usb-session-readback", b"Y9RAIL mask=", b"Y9PHY apid=", b"usb-not-idle\0", b"usb-disabled\0", b"_tb322fc_diag_begin", b"_tb322fc_diag_putc", b"_tb322fc_diag_bindfs", b"_tb522fu_diag_early", b"_tb522fu_touch_phase", b"_tb522fu_exception_location", b"_tb522fu_touch_note"]
           }.items():
               data = (out / "archives" / name).read_bytes()
@@ -245,7 +245,9 @@ jobs:
           require(sum(f.stat().st_size for f in nodes if f.is_file()) < 80*1024*1024, "artifact too large")
           for marker in (b"MojitoData: ready before publication", b"MojitoData: refused before publication"):
               require(marker in actual and marker in (out / "archives/libTb322fcSourceStorage.a").read_bytes(), "missing early Data attach")
-          print("Verified revAR3 native link", len(actual), digest(kernel))
+          for marker in (b"Setup Assistant", b"loginwindow", b"Y9 NVT display gate passed path=%u"):
+              require(marker in actual, "missing pre-desktop input route")
+          print("Verified revAR4 native link", len(actual), digest(kernel))
           PY
       - name: Seal the validated output to the local recipient
         env:

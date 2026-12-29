@@ -4,7 +4,7 @@ Experimental board support for the SM8750P and arm64e XNU on macOS 27.3
 (26C5035r). This source tree targets the 3840 by 2560 panel. It contains
 the board configuration, driver sources, upstream patches and build tooling.
 
-## revAR3 equal-split persistent kernel
+## revAR4 equal-split persistent kernel
 
 This candidate targets only a 512 GB TB522FU layout with the split at LBA 65160192. The
 boot reader checks both GPT copies, the known Android partition roles,
@@ -25,6 +25,17 @@ Disk logging stays off. Normal restart and power-off use distinct PSCI calls.
 Panic and deadline recovery keep their original paths. The legacy
 standalone packer refuses Mojito to protect the Android-first selector.
 No new boot image or hardware validation accompanies this source patch.
+
+## First setup and login input
+
+The touch worker still requires the explicit y9p=2 boot argument and a
+working display. It starts on both the hardware and software graphics
+paths. After an initial 45 seconds it requires three submitted copies or
+flips and four consecutive observations of the same session type with
+WindowServer present. The accepted routes are Finder with Dock (1),
+Setup Assistant (2), or loginwindow (3). A gap or a route change restarts
+the count. The touch device ownership, firmware, panel and interrupt
+checks are unchanged. No user account or login policy is created.
 
 ## USB networking
 

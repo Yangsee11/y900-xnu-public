@@ -20,7 +20,7 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
 diff --git a/bsd/kern/kern_proc.c b/bsd/kern/kern_proc.c
 --- a/bsd/kern/kern_proc.c
 +++ b/bsd/kern/kern_proc.c
-@@ -1812,6 +1812,38 @@
+@@ -1812,6 +1812,42 @@
  	return &p->p_comm[0];
  }
  
@@ -46,8 +46,12 @@ diff --git a/bsd/kern/kern_proc.c b/bsd/kern/kern_proc.c
 +			bits |= 2u;
 +		} else if (strncmp(n, "Dock", sizeof("Dock")) == 0) {
 +			bits |= 4u;
++		} else if (strncmp(n, "loginwindow", sizeof("loginwindow")) == 0) {
++			bits |= 8u;
++		} else if (strncmp(n, "Setup Assistant", sizeof("Setup Assistant")) == 0) {
++			bits |= 16u;
 +		}
-+		if (bits == 7u) {
++		if ((bits & 7u) == 7u) {
 +			break;
 +		}
 +	}
