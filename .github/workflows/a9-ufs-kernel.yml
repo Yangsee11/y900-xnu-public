@@ -1,4 +1,4 @@
-name: Mojito revAR5 input and application startup
+name: Mojito revAR6 USB SMMU free-slot fix
 
 on:
   workflow_dispatch:
@@ -77,7 +77,7 @@ jobs:
           d129d74b92ab088f2c6d531d180897ad9640a90afaa635c3bfc1b4ce4bfd5e92  package/Tb322fcUsbCdc/Dwc3.h
           c3b5bc2960852a3a6e3c7cae1f52486e21fd6115e925a3353e10214792ce88fb  package/Tb322fcUsbCdc/LICENSE.PianoDwc3
           1f65e2c6493527ef5f66b894494f679883589f7e1ec0923acb9cfad3425e6498  package/Tb322fcUsbCdc/Y9Net.c
-          b02adbc5c868b8e4f452278e8420def44425e4aa01c1e38b269c7ae27c83facc  package/Tb322fcUsbCdc/tb322fc_usb_console.c
+          093f7dd235a51e84c03f89c3609d4bd3a67b78efd6bc478e70dd94457802cc9e  package/Tb322fcUsbCdc/tb322fc_usb_console.c
           e125757718458df8a608a82f037be4d7f022874395fd0fc66793dd1f1d01b224  scripts/build-tb322fc-usb-cdc.py
           25c2fce3a2cfcdf862fc7131a3980b8e418b6253cd52fc7c8ae36b844e2c10e1  patches/xnu/core/0015-tb322fc-panic-diagnostics.patch
           5e7bb84181bf046587e2e2341cf1ce801f751135b254bb14f92d08f55f96b832  patches/xnu/core/series
@@ -253,7 +253,7 @@ jobs:
               require(marker in actual, "missing pre-desktop input route")
           for marker in (b"MojitoBoot", b"MojitoAccelRegistered", b"Mojito Setup Controls", b"y9k"):
               require(marker in actual, "missing board feature")
-          print("Verified revAR5 native link", len(actual), digest(kernel))
+          print("Verified revAR6 native link", len(actual), digest(kernel))
           PY
       - name: Seal the validated output to the local recipient
         env:

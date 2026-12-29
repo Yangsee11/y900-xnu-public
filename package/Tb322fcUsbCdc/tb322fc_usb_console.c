@@ -1365,6 +1365,7 @@ enum {
 #define AP_NONE 255u
 static struct {
 	uint32_t matches, slot, bank, smr, s2cr, action;
+	uint32_t groups, banks, stage2, valid_cnt, free_cnt, free_smr, free_s2cr;
 } ap_log;
 
 static int
@@ -1394,7 +1395,7 @@ ap_exclusive(const struct ap_geometry *g, unsigned published)
 		if ((v & MJ_HIGH) && c == UINT32_MAX) return 0;
 		if (i == ap_log.slot) {
 			if (!!(v & MJ_HIGH) != published || v != ap_log.smr || c != ap_log.s2cr) return 0;
-		} else if (ap_covers(v) || (c & 0x300ffu) == ap_log.bank) return 0;
+		} else if (ap_covers(v) || ((v & MJ_HIGH) && (c & 0x300ffu) == ap_log.bank)) return 0;
 	}
 	return ap_unchanged(g) && !(rd(smmu, 0x74) & 1u) &&
 	    rd(smmu, 0x800 + 4*ap_log.slot) == ap_log.smr &&
@@ -1462,17 +1463,37 @@ ap_stream(unsigned inherited)
 	uint64_t used[2] = {0, 0};
 	ap_log.slot = ap_log.bank = AP_NONE;
 	if (mj_dma_map() || ap_geometry_read(dma_phys, DWC3_DMA_BYTES, &g)) return 0;
+	ap_log.groups = g.groups; ap_log.banks = g.banks; ap_log.stage2 = g.stage2;
+	ap_log.valid_cnt = ap_log.free_cnt = ap_log.free_smr = ap_log.free_s2cr = 0;
+	unsigned clean_slot = AP_NONE, free_slot = AP_NONE;
+	uint32_t clean_smr = 0, clean_s2cr = 0, free_smr = 0, free_s2cr = 0;
 	for (unsigned i = 0; i < g.groups; ++i) {
 		const uint32_t v = rd(smmu, 0x800 + 4*i), c = rd(smmu, 0xc00 + 4*i);
 		unsigned b = c & 255u;
-		if (!(c & 0x30000u) && b < g.banks) used[b / 64] |= 1ull << (b % 64);
-		if (ap_covers(v)) {
-			++ap_log.matches;
-			ap_log.slot = i; ap_log.smr = v; ap_log.s2cr = c;
-			ap_log.bank = !(c & 0x30000u) ? b : AP_NONE;
-		} else if (!v && (c == 0 || c == 0x10000u || c == 0x20000u) && ap_log.slot == AP_NONE) {
-			/* A non-default route or residual match can be a staged owner. */
-			ap_log.slot = i; ap_log.smr = v; ap_log.s2cr = c;
+		if (v & MJ_HIGH) {
+			++ap_log.valid_cnt;
+			if (!(c & 0x30000u) && b < g.banks) used[b / 64] |= 1ull << (b % 64);
+			if (ap_covers(v)) {
+				++ap_log.matches;
+				ap_log.slot = i; ap_log.smr = v; ap_log.s2cr = c;
+				ap_log.bank = !(c & 0x30000u) ? b : AP_NONE;
+			}
+		} else {
+			++ap_log.free_cnt;
+			if (free_slot == AP_NONE) {
+				free_slot = i; free_smr = v; free_s2cr = c;
+				ap_log.free_smr = v; ap_log.free_s2cr = c;
+			}
+			if (!v && (c == 0 || c == 0x10000u || c == 0x20000u) && clean_slot == AP_NONE) {
+				clean_slot = i; clean_smr = v; clean_s2cr = c;
+			}
+		}
+	}
+	if (!ap_log.matches) {
+		if (clean_slot != AP_NONE) {
+			ap_log.slot = clean_slot; ap_log.smr = clean_smr; ap_log.s2cr = clean_s2cr;
+		} else if (free_slot != AP_NONE) {
+			ap_log.slot = free_slot; ap_log.smr = free_smr; ap_log.s2cr = free_s2cr;
 		}
 	}
 	if (ap_log.matches) {
@@ -1795,6 +1816,9 @@ ap_report(unsigned replay)
 	ap_printed |= bit;
 	printf("Y9SMMU matches=%u slot=%u bank=%u smr=%x s2cr=%x action=%u\n",
 	    ap_log.matches, ap_log.slot, ap_log.bank, ap_log.smr, ap_log.s2cr, ap_log.action);
+	printf("Y9SMMU2 g=%u b=%u s2=%u val=%u free=%u f0=%x/%x\n",
+	    ap_log.groups, ap_log.banks, ap_log.stage2, ap_log.valid_cnt, ap_log.free_cnt,
+	    ap_log.free_smr, ap_log.free_s2cr);
 	an_print();
 	an_phy_report();
 }
