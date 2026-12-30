@@ -1,4 +1,4 @@
-name: Mojito revAR7 separate volatile and persistent Data
+name: Mojito revAR8 USB cold start and verified handoff
 
 on:
   workflow_dispatch:
@@ -78,7 +78,7 @@ jobs:
           d129d74b92ab088f2c6d531d180897ad9640a90afaa635c3bfc1b4ce4bfd5e92  package/Tb322fcUsbCdc/Dwc3.h
           c3b5bc2960852a3a6e3c7cae1f52486e21fd6115e925a3353e10214792ce88fb  package/Tb322fcUsbCdc/LICENSE.PianoDwc3
           1f65e2c6493527ef5f66b894494f679883589f7e1ec0923acb9cfad3425e6498  package/Tb322fcUsbCdc/Y9Net.c
-          2ace7cf1b8c7f0bc43882275f12070ebaa64de44bac5c2fc784dbce32fd2e02b  package/Tb322fcUsbCdc/tb322fc_usb_console.c
+          898e12b267ab8e78c80c06115177c65bc83e0ac623a0efdfc0ea5a39ce682c47  package/Tb322fcUsbCdc/tb322fc_usb_console.c
           e125757718458df8a608a82f037be4d7f022874395fd0fc66793dd1f1d01b224  scripts/build-tb322fc-usb-cdc.py
           25c2fce3a2cfcdf862fc7131a3980b8e418b6253cd52fc7c8ae36b844e2c10e1  patches/xnu/core/0015-tb322fc-panic-diagnostics.patch
           5e7bb84181bf046587e2e2341cf1ce801f751135b254bb14f92d08f55f96b832  patches/xnu/core/series
@@ -232,7 +232,7 @@ jobs:
               "libTb322fcSourceStorage.a": [b"GPT mirror header mismatch", b"unexpected Mojito Android or unixnu partition geometry"],
               "libTb322fcGopDisplay.a": [b"_mojito_a830_display_lost", b"_mojito_gpu_publish", b"y9t\0", b"Y9T info ms=", b"Y9T rgb ms=", b"Y9T send ms=", b"Y9V coverage frame=", b"MojitoDiag", b"v=2 ms="],
               "libTb322fcMacos27Services.a": [b"MojitoGpuProof", b"_mojito_a830_display_lost", b"_mojito_gpu_publish", b"Y9V KMD rc=", b"Y9V GPU rc=", b"Y9V graphics choice=", b"firmware/gen80000_zap.mbn", b"NativeAdrenoGpuPublished", b"NativeAdrenoMetalDevice", b"AGXAccelerator", b"Y9 NVT ready", b"Mojito Touch Pointer", b"_mojito_touch_start", b"Y9 NVT display gate passed path=%u", b"_tb522fu_desktop_running", b"_tb522fu_touch_note", b"TB322FC HidDevice: init failed"],
-              "libTb322fcUsbCdc.a": [b"tb522fu-panic-selector", b"mjuc\0", b"Y9USB t=", b"Y9USB s=", b"Y9LINK ", b"Y9NCM t=", b"_tb522fu_ncm_service", b"Y9SMMU matches=", b"Y9C1 i=", b"Y9RCG i=", b"Y9C2 i=", b"qs=%x/%x/%x", b"usb-session-readback", b"Y9RAIL mask=", b"Y9PHY apid=", b"usb-not-idle\0", b"usb-disabled\0", b"_tb322fc_diag_begin", b"_tb322fc_diag_putc", b"_tb322fc_diag_bindfs", b"_tb522fu_diag_early", b"_tb522fu_touch_phase", b"_tb522fu_exception_location", b"_tb522fu_touch_note"]
+              "libTb322fcUsbCdc.a": [b"tb522fu-panic-selector", b"mjuc\0", b"Y9USB t=", b"Y9USB s=", b"Y9LINK ", b"Y9NCM t=", b"_tb522fu_ncm_service", b"Y9SMMU matches=", b"Y9AR8 ", b"Y9C1 i=", b"Y9RCG i=", b"Y9C2 i=", b"qs=%x/%x/%x", b"usb-session-readback", b"Y9RAIL mask=", b"Y9PHY apid=", b"usb-not-idle\0", b"usb-disabled\0", b"_tb322fc_diag_begin", b"_tb322fc_diag_putc", b"_tb322fc_diag_bindfs", b"_tb522fu_diag_early", b"_tb522fu_touch_phase", b"_tb522fu_exception_location", b"_tb522fu_touch_note"]
           }.items():
               data = (out / "archives" / name).read_bytes()
               require(all(v in data and v in actual for v in markers), "missing revAR markers in " + name)
@@ -254,7 +254,7 @@ jobs:
               require(marker in actual, "missing pre-desktop input route")
           for marker in (b"MojitoBoot", b"MojitoAccelRegistered", b"Mojito Setup Controls", b"y9k"):
               require(marker in actual, "missing board feature")
-          print("Verified revAR7 native link", len(actual), digest(kernel))
+          print("Verified revAR8 native link", len(actual), digest(kernel))
           PY
       - name: Seal the validated output to the local recipient
         env:
