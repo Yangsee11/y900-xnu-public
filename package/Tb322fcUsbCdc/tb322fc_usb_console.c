@@ -376,6 +376,16 @@ ap_covers(uint32_t v)
 	return (v & 0x80000000u) && !((v ^ ELDEN_USB_SID) & 0x7fffu & ~(v >> 16));
 }
 
+/* The four extension slots on this particular APPS SMMU were already
+ * inspected by the board firmware. Never allocate from them. */
+static int
+ar13_board(const struct ap_geometry *g)
+{
+	return g->id0 == 0x4c017e84u && g->cr0 == 0x250406u &&
+	    g->groups == 128u && g->banks == 83u && g->pages == 128u &&
+	    g->stage2 == 0;
+}
+
 /* Read-only identity check, including every subsequent DMA handoff. */
 static const char *
 smmu_identity(uint64_t dma, uint64_t bytes)
@@ -384,7 +394,8 @@ smmu_identity(uint64_t dma, uint64_t bytes)
 	const char *err = ap_geometry_read(dma, bytes, &g);
 	if (err) return err;
 	uint32_t smr = 0, slot = 0, matches = 0, s2cr, type, bank;
-	for (uint32_t i = 0; i < g.groups; i++) {
+	const unsigned limit = ar13_board(&g) ? 132u : g.groups;
+	for (uint32_t i = 0; i < limit; i++) {
 		uint32_t v = rd(smmu, 0x800 + 4 * i);
 		if (v == UINT32_MAX || (v && !(v & 0x80000000u) && ap_covers(v | 0x80000000u))) {
 			mj_usb.guard = 3;
@@ -394,7 +405,7 @@ smmu_identity(uint64_t dma, uint64_t bytes)
 			matches++; slot = i; smr = v;
 		}
 	}
-	if (matches != 1 || (smr & 0xffff) != ELDEN_USB_SID || ((smr >> 16) & 0x7fff)) {
+	if (matches != 1 || slot >= g.groups || (smr & 0xffff) != ELDEN_USB_SID || ((smr >> 16) & 0x7fff)) {
 		mj_usb.guard = 3;
 		return "smmu-stream";
 	}
@@ -411,7 +422,7 @@ smmu_identity(uint64_t dma, uint64_t bytes)
 		return "smmu-bank";
 	}
 	/* A shared translation target cannot be attributed to USB alone. */
-	for (unsigned i = 0; i < g.groups; ++i) {
+	for (unsigned i = 0; i < limit; ++i) {
 		if (i == slot) continue;
 		uint32_t c = rd(smmu, 0xc00 + 4*i);
 		if (c == UINT32_MAX || (c & 0x300ffu) == bank) {
@@ -538,14 +549,15 @@ am_fifos(void)
 
 /* Freeze the exact current SID and bank settings for the duration of
  * late takeover. All checks after initial planning are read only.
- * Never scan Qualcomm non-architectural groups above 128. */
+ * Never pin a slot outside the first 128. The identity check covers aliases. */
+static int ar13_pinned(void);
 static uint32_t am_sid[7];
 static uint64_t am_dma;
 
 static int
 am_stream(unsigned pin)
 {
-	if (!smmu || !dma_phys) return 0;
+	if (!smmu || !dma_phys || (!active && !ar13_pinned())) return 0;
 	uint32_t groups = rd(smmu, 0x20) & 255u, id1 = rd(smmu, 0x24);
 	if (groups > 128) groups = 128;
 	if (!groups || smmu_identity(dma_phys, DWC3_DMA_BYTES)) return 0;
@@ -723,9 +735,10 @@ mj_dma_map(void)
 struct ar8_initial {
 	struct ap_geometry g;
 	uint32_t valid, pristine, covers, ufs, route, geometry_changed, staged;
-	uint32_t free_class[8], referenced[4];
+	uint32_t free_class[8], referenced[4], released;
 };
 static struct ar8_initial ar8_boot;
+static unsigned ar13_grant;
 
 static int
 ar8_pristine(uint32_t v, uint32_t c)
@@ -744,6 +757,47 @@ ar8_same(const struct ap_geometry *g)
 {
 	return smmu && rd(smmu, 0) == g->cr0 && rd(smmu, 0x20) == g->id0 &&
 	    rd(smmu, 0x24) == g->id1 && rd(smmu, 0x28) == g->id2;
+}
+
+/* The loader observed the same exact, invalid FAULT record before and
+ * after preparing storage and again immediately before the final map.
+ * Re-establish the USB and UFS ownership conditions at early init and on
+ * the dedicated worker. Low bits of a FAULT entry do not grant a bank.
+ * Other peripherals may start between samples. Reserve the union of their
+ * translation banks without treating unrelated activity as an error. */
+static int
+ar13_released(const struct ap_geometry *g, uint32_t refs[4])
+{
+	if (!ar13_grant || !ar13_board(g) || !ar8_same(g) ||
+	    (rd(smmu, 0x74) & 1u)) return 0;
+	for (unsigned i = 0; i < 132u; ++i) {
+		uint32_t v = rd(smmu, 0x800 + 4*i), c = rd(smmu, 0xc00 + 4*i);
+		if (v == UINT32_MAX || c == UINT32_MAX || (c & 0x30000u) == 0x30000u ||
+		    (i >= g->groups && (v & MJ_HIGH))) return 0;
+		if (i == 3u) {
+			if (v != ELDEN_USB_SID || c != 0x20003u) return 0;
+		} else if (v && ap_covers(v | MJ_HIGH)) return 0;
+		if (!i) {
+			if (v != (MJ_HIGH | 0x60u) || c != 82u) return 0;
+		} else if ((v && ar8_ufs_cover(v | MJ_HIGH)) || (c & 0x300ffu) == 82u) return 0;
+		unsigned b = c & 255u;
+		if (!(c & 0x30000u) && b < g->banks)
+			refs[b / 32] |= 1u << (b % 32);
+	}
+	return ar8_same(g);
+}
+
+/* FSR[10:9] describes the selected format, not a fault. The TTBR/TCR
+ * layout is meaningful in the old and new configurations, not in between
+ * the VA64 and CBAR writes. Never clear faults or translation tables. */
+static int
+ar13_empty(unsigned cb, unsigned transitioning)
+{
+	if (rd(smmu, cb + 0x58u) & ~0x600u) return 0;
+	if (!transitioning)
+		for (unsigned j = 8; j <= 12; ++j)
+			if (rd(smmu, cb + 4*j)) return 0;
+	return 1;
 }
 
 static void
@@ -771,6 +825,8 @@ ar8_capture(void)
 		}
 	}
 	if (!ar8_same(&a.g)) return;
+	a.released = a.staged && !a.covers && a.ufs == 1u && a.route == 82u &&
+	    ar13_released(&a.g, a.referenced);
 	a.valid = 1;
 	ar8_boot = a;
 }
@@ -1473,6 +1529,7 @@ static struct {
 	uint64_t dma;
 	uint32_t mode, slot, bank, smr, s2cr, ctl, va, attr;
 	uint32_t pristine, pending_sid, ufs, route, uslots, inherited, deferred;
+	uint32_t reclaim, phase;
 } ar8;
 
 static int
@@ -1485,9 +1542,34 @@ ar8_ufs_same(void)
 	if (type == 1) return 1;
 	if (type || b < ar8.g.stage2 || b >= ar8.g.banks) return 0;
 	uint32_t va = rd(smmu, 0x1800 + 4*b);
+	if (ar8.reclaim)
+		return b == 82u && va == 1u && rd(smmu, 0x1000 + 4*b) == 0x10000u &&
+		    rd(smmu, (ar8.g.pages + b)*4096u) == 0;
 	return va != UINT32_MAX && (va & 1u) &&
 	    (rd(smmu, 0x1000 + 4*b) & 0x30000u) == 0x10000u &&
 	    !(rd(smmu, (ar8.g.pages + b)*4096u) & 1u);
+}
+
+/* After publishing, guard the interval through PHY setup and the first
+ * DMA start as well. A changed ID or CR0 must never silently shrink the
+ * alias search to the architectural window. */
+static int
+ar13_pinned(void)
+{
+	if (!ar8.reclaim) return 1;
+	if (ar8.phase != 5u || !ar8_same(&ar8.g) || !ar8_ufs_same() ||
+	    !ar13_empty((ar8.g.pages + ar8.bank)*4096u, 0) ||
+	    rd(smmu, 0x800 + 4*ar8.slot) != (MJ_HIGH | ELDEN_USB_SID) ||
+	    rd(smmu, 0xc00 + 4*ar8.slot) != ar8.bank ||
+	    rd(smmu, 0x1800 + 4*ar8.bank) != 1u ||
+	    rd(smmu, 0x1000 + 4*ar8.bank) != 0x10000u ||
+	    rd(smmu, (ar8.g.pages + ar8.bank)*4096u)) return 0;
+	for (unsigned i = 1; i < 132u; ++i) {
+		uint32_t v = rd(smmu, 0x800 + 4*i), c = rd(smmu, 0xc00 + 4*i);
+		if (v == UINT32_MAX || c == UINT32_MAX || (c & 0x300ffu) == 82u ||
+		    (v && ar8_ufs_cover(v | MJ_HIGH))) return 0;
+	}
+	return ar8_same(&ar8.g);
 }
 
 /* This predicate also runs while the worker owns RCG UPDATE and BCR.
@@ -1567,11 +1649,20 @@ static int
 ap_exclusive(const struct ap_geometry *g, unsigned published)
 {
 	if (!ap_unchanged(g)) return 0;
-	for (unsigned i = 0; i < g->groups; ++i) {
+	const unsigned limit = ar8.reclaim ? 132u : g->groups;
+	if (ar8.reclaim && (!ar13_grant || !ar13_board(g) || !ar8_boot.released ||
+	    ap_log.slot != 3u || ap_log.bank <= 3u || ap_log.bank >= 82u ||
+	    !ar8_ufs_same() || !ar13_empty((g->pages + ap_log.bank)*4096u, ar8.phase == 2u))) return 0;
+	for (unsigned i = 0; i < limit; ++i) {
 		uint32_t v = rd(smmu, 0x800 + 4*i), c = rd(smmu, 0xc00 + 4*i);
 		if (v == UINT32_MAX || c == UINT32_MAX) return 0;
-		if ((v && !(v & MJ_HIGH) && ap_covers(v | MJ_HIGH)) ||
-		    (ar8_ufs_cover(v) && i + 1u != ar8.ufs)) return 0;
+		if (ar8.reclaim && ((c & 0x30000u) == 0x30000u ||
+		    (i >= g->groups && (v & MJ_HIGH)) ||
+		    (i && ((v && ar8_ufs_cover(v | MJ_HIGH)) || (c & 0x300ffu) == 82u)))) return 0;
+		if (v && !(v & MJ_HIGH) && ap_covers(v | MJ_HIGH) &&
+		    !(ar8.reclaim && i == ap_log.slot && v == ELDEN_USB_SID &&
+		      c == (ar8.phase >= 4u ? ap_log.bank : 0x20003u))) return 0;
+		if (ar8_ufs_cover(v) && i + 1u != ar8.ufs) return 0;
 		if (i == ap_log.slot) {
 			if (!!(v & MJ_HIGH) != published || v != ap_log.smr || c != ap_log.s2cr) return 0;
 		} else if (ap_covers(v) || (c & 0x300ffu) == ap_log.bank) return 0;
@@ -1600,21 +1691,34 @@ static unsigned
 ar8_prepare(const struct ap_geometry *g, const uint64_t used[2])
 {
 	if (!ap_cold()) return AP_NOT_COLD;
+	/* This is the one board-owned USB0 record, not a pool of invalid
+	 * slots. A non-matching handoff does not relax the generic path. */
+	if (ap_log.slot == AP_NONE && !ar8.pristine && !ar8_boot.pristine &&
+	    ar8_boot.valid && ar8_boot.released && ar8.pending_sid && !ar8.inherited &&
+	    ar8.ufs == 1u && ar8.route == 82u && ar8_ufs_same() &&
+	    ar13_released(g, ar8_boot.referenced)) {
+		ar8.reclaim = 1;
+		ap_log.slot = 3u;
+		ap_log.smr = ELDEN_USB_SID;
+		ap_log.s2cr = 0x20003u;
+	}
 	if (ap_log.slot == AP_NONE && !ar8.pristine) return AP_NO_SLOT;
 	/* Refuse handoff ambiguity before changing either clocks or routing.
 	 * USB and UFS use the same APPS SMMU, but distinct streams and banks. */
-	if (ap_log.slot == AP_NONE || !ar8_boot.valid || ar8_boot.staged || ar8_boot.covers || !ar8_same(&ar8_boot.g) ||
-	    ar8.pending_sid || !ar8_ufs_same() || ar8_boot.ufs != ar8.ufs ||
+	if (ap_log.slot == AP_NONE || !ar8_boot.valid || ar8_boot.covers || !ar8_same(&ar8_boot.g) ||
+	    !ar8_ufs_same() || ar8_boot.ufs != ar8.ufs ||
 	    ar8_boot.route != ar8.route || (ar8.route & 0x20000u) ||
-	    (g->id0 & 255u) > 128u) return AP_HANDOFF;
+	    (!ar8.reclaim && (ar8_boot.staged || ar8.pending_sid || (g->id0 & 255u) > 128u))) return AP_HANDOFF;
 	/* Leave the top bank for UFS. Do not use a stage-2-only bank. */
 	for (unsigned b = g->banks - 1; b > g->stage2; ) {
 		--b;
+		if (ar8.reclaim && b <= 3u) break;
 		if ((used[b / 64] >> (b % 64)) & 1u) continue;
 		if (ar8_boot.referenced[b / 32] & (1u << (b % 32))) continue;
 		/* Do not clear a disabled bank with VA or context metadata left. */
 		if (rd(smmu, 0x1800 + 4*b) || rd(smmu, 0x1000 + 4*b)) continue;
-		if (rd(smmu, (g->pages + b) * 4096u) & 1u) continue;
+		if (rd(smmu, (g->pages + b) * 4096u) & (ar8.reclaim ? 0x61u : 1u)) continue;
+		if (ar8.reclaim && !ar13_empty((g->pages + b) * 4096u, 0)) continue;
 		ap_log.bank = b;
 		break;
 	}
@@ -1622,7 +1726,7 @@ ar8_prepare(const struct ap_geometry *g, const uint64_t used[2])
 	const unsigned bank = ap_log.bank, cb = (g->pages + bank) * 4096u;
 	const unsigned va = 0x1800 + 4*bank, attr = 0x1000 + 4*bank;
 	const uint32_t ctl = rd(smmu, cb), prev_va = rd(smmu, va), prev_attr = rd(smmu, attr);
-	if ((ctl & 1u) || prev_va || prev_attr) return AP_CHANGED;
+	if ((ctl & (ar8.reclaim ? 0x61u : 1u)) || prev_va || prev_attr) return AP_CHANGED;
 	spin_us(20);
 	if (!ap_exclusive(g, 0) || rd(smmu, cb) != ctl || rd(smmu, va) != prev_va ||
 	    rd(smmu, attr) != prev_attr) return AP_CHANGED;
@@ -1634,6 +1738,7 @@ ar8_prepare(const struct ap_geometry *g, const uint64_t used[2])
 	 * before the route is installed. Never change global SMMU policy.
 	 * Otherwise retain the original power-off ordering after preflight. */
 	ar8.deferred = !!(g->cr0 & (1u << 10));
+	if (ar8.reclaim && !ar8.deferred) return AP_HANDOFF;
 	ar8.mode = A8_PLAN;
 	return AP_PLANNED;
 }
@@ -1650,22 +1755,27 @@ ar8_publish(const struct ap_geometry *g)
 	if (!ap_exclusive(g, 0) || rd(smmu, cb) != ar8.ctl || rd(smmu, va) != prev_va ||
 	    rd(smmu, attr) != prev_attr) return AP_CHANGED;
 	wr(smmu, cb, 0u);
+	if (ar8.reclaim) ar8.phase = 1u;
 	if (!ap_exclusive(g, 0) || rd(smmu, cb) || rd(smmu, va) != prev_va ||
 	    rd(smmu, attr) != prev_attr) return AP_CB;
 	wr(smmu, va, 1u);
+	if (ar8.reclaim) ar8.phase = 2u;
 	if (!ap_exclusive(g, 0) || rd(smmu, va) != 1u || rd(smmu, attr) != prev_attr ||
 	    rd(smmu, cb)) return AP_CB;
 	wr(smmu, attr, 0x10000u);
+	if (ar8.reclaim) ar8.phase = 3u;
 	if (!ap_exclusive(g, 0) || rd(smmu, cb) || rd(smmu, va) != 1u ||
 	    rd(smmu, attr) != 0x10000u || rd(smmu, match) != ap_log.smr ||
 	    rd(smmu, route) != ap_log.s2cr) return AP_CB;
 	wr(smmu, route, bank);
+	if (ar8.reclaim) ar8.phase = 4u;
 	ap_log.s2cr = rd(smmu, route);
 	if (ap_log.s2cr != bank || !ap_exclusive(g, 0) ||
 	    rd(smmu, cb) || rd(smmu, va) != 1u ||
 	    rd(smmu, attr) != 0x10000u || rd(smmu, route) != ap_log.s2cr ||
 	    rd(smmu, match) != ap_log.smr) return AP_S2CR;
 	wr(smmu, match, MJ_HIGH | ELDEN_USB_SID);
+	if (ar8.reclaim) ar8.phase = 5u;
 	ap_log.smr = rd(smmu, match);
 	if (ap_log.smr != (MJ_HIGH | ELDEN_USB_SID) || !ap_unchanged(g) ||
 	    rd(smmu, route) != ap_log.s2cr) return AP_SMR;
@@ -2253,6 +2363,8 @@ tb322fc_usb_early_init(void)
 	fb_puts_panic("TB322FC XNU 12377.121.6 EARLY CONSOLE (arm_init)\n");
 	v = 0;
 	mj_usb.assist = PE_parse_boot_argn("mjuc", &v, sizeof(v)) && v == 1;
+	v = 0;
+	ar13_grant = mj_usb.assist && PE_parse_boot_argn("y9u13", &v, sizeof(v)) && v == 1;
 	err = hw_init();
 	hw_err = err;
 	if (mj_usb.assist) {

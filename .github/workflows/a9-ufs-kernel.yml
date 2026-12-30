@@ -78,7 +78,7 @@ jobs:
           d129d74b92ab088f2c6d531d180897ad9640a90afaa635c3bfc1b4ce4bfd5e92  package/Tb322fcUsbCdc/Dwc3.h
           c3b5bc2960852a3a6e3c7cae1f52486e21fd6115e925a3353e10214792ce88fb  package/Tb322fcUsbCdc/LICENSE.PianoDwc3
           1f65e2c6493527ef5f66b894494f679883589f7e1ec0923acb9cfad3425e6498  package/Tb322fcUsbCdc/Y9Net.c
-          898e12b267ab8e78c80c06115177c65bc83e0ac623a0efdfc0ea5a39ce682c47  package/Tb322fcUsbCdc/tb322fc_usb_console.c
+          9d4f757c5b723f1ab9db6f2deac265700dd079e5aee9ed88e3931099c9843c34  package/Tb322fcUsbCdc/tb322fc_usb_console.c
           e125757718458df8a608a82f037be4d7f022874395fd0fc66793dd1f1d01b224  scripts/build-tb322fc-usb-cdc.py
           25c2fce3a2cfcdf862fc7131a3980b8e418b6253cd52fc7c8ae36b844e2c10e1  patches/xnu/core/0015-tb322fc-panic-diagnostics.patch
           5e7bb84181bf046587e2e2341cf1ce801f751135b254bb14f92d08f55f96b832  patches/xnu/core/series
