@@ -2,6 +2,7 @@
 // Included once by GopDisplaySupport.cpp. Read only counters in the thread call.
 // A quiet compositor must still produce snapshots after its last validation.
 #include <IOKit/IOPlatformExpert.h>
+extern "C" void mojito_gpu_publish(IOService *, unsigned, unsigned);
 
 // All inputs already exist in the board's ArmCpu, UFS and display archives.
 // Read these counters only on the delayed thread call, never from the swap path.
@@ -59,6 +60,7 @@ void publishDiag(unsigned ms)
         diagUs(diagRead(native_ufs_verify_ticks)), diagRead(native_ufs_block_failures),
         diagRead(native_ufs_store_rd_ops), diagRead(native_ufs_store_wr_ops));
     if (used > 0 && size_t(used) < sizeof(buf)) (void)platform->setProperty("MojitoDiag", buf);
+    mojito_gpu_publish(platform, 2u, ms);
 }
 
 void diagSchedule(unsigned delayMs)
@@ -117,6 +119,7 @@ void snapshot(thread_call_param_t, thread_call_param_t)
     absolutetime_to_nanoseconds(mach_absolute_time() - origin, &ns);
     const unsigned ms = unsigned(ns / 1000000ULL);
     mojito_a830_metrics(ms);
+    if (mode() == 1u) mojito_gpu_publish(IOService::getPlatform(), 1u, ms);
     const unsigned q = readMetric(QueueState);
     const unsigned pixel = readMetric(Latest);
     printf("Y9T swap ms=%u ok=%u blank=%u rej=%u cpu=%u xfer=%u fail=%u enter=%u done=%u\n",

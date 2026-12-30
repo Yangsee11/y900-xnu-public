@@ -55,7 +55,7 @@ static uint8_t ring[ELDEN_RING_BYTES];
 static uint64_t ring_end, ring_lost;
 static volatile uint32_t ring_lock, dev_lock, panic_once, reset_once;
 static volatile uint32_t capture, active, thread_running, in_reset;
-static uint32_t panic_armed, keepalive, panic_wait = 12;
+static uint32_t panic_armed, panic_selector, keepalive, panic_wait = 12;
 static uint64_t freq, deadline, next_pet;
 static uintptr_t gcc, regs, smmu, qs, mj_tcsr;
 static uint64_t dma_phys;
@@ -1392,10 +1392,10 @@ ap_exclusive(const struct ap_geometry *g, unsigned published)
 	if (!ap_unchanged(g)) return 0;
 	for (unsigned i = 0; i < g->groups; ++i) {
 		uint32_t v = rd(smmu, 0x800 + 4*i), c = rd(smmu, 0xc00 + 4*i);
-		if ((v & MJ_HIGH) && c == UINT32_MAX) return 0;
+		if (v == UINT32_MAX || c == UINT32_MAX) return 0;
 		if (i == ap_log.slot) {
 			if (!!(v & MJ_HIGH) != published || v != ap_log.smr || c != ap_log.s2cr) return 0;
-		} else if (ap_covers(v) || ((v & MJ_HIGH) && (c & 0x300ffu) == ap_log.bank)) return 0;
+		} else if (ap_covers(v) || (c & 0x300ffu) == ap_log.bank) return 0;
 	}
 	return ap_unchanged(g) && !(rd(smmu, 0x74) & 1u) &&
 	    rd(smmu, 0x800 + 4*ap_log.slot) == ap_log.smr &&
@@ -1465,35 +1465,30 @@ ap_stream(unsigned inherited)
 	if (mj_dma_map() || ap_geometry_read(dma_phys, DWC3_DMA_BYTES, &g)) return 0;
 	ap_log.groups = g.groups; ap_log.banks = g.banks; ap_log.stage2 = g.stage2;
 	ap_log.valid_cnt = ap_log.free_cnt = ap_log.free_smr = ap_log.free_s2cr = 0;
-	unsigned clean_slot = AP_NONE, free_slot = AP_NONE;
-	uint32_t clean_smr = 0, clean_s2cr = 0, free_smr = 0, free_s2cr = 0;
+	/* VALID clear is not proof of ownership. Count invalid entries for
+	 * diagnostics but only consider a pristine slot. Reserve every S2CR
+	 * translation target, including one staged by another driver. */
 	for (unsigned i = 0; i < g.groups; ++i) {
 		const uint32_t v = rd(smmu, 0x800 + 4*i), c = rd(smmu, 0xc00 + 4*i);
+		if (v == UINT32_MAX || c == UINT32_MAX) {
+			ap_log.action = AP_CONFLICT;
+			mj_usb.guard = 3;
+			return 0;
+		}
 		unsigned b = c & 255u;
+		if (!(c & 0x30000u) && b < g.banks) used[b / 64] |= 1ull << (b % 64);
 		if (v & MJ_HIGH) {
 			++ap_log.valid_cnt;
-			if (!(c & 0x30000u) && b < g.banks) used[b / 64] |= 1ull << (b % 64);
-			if (ap_covers(v)) {
-				++ap_log.matches;
-				ap_log.slot = i; ap_log.smr = v; ap_log.s2cr = c;
-				ap_log.bank = !(c & 0x30000u) ? b : AP_NONE;
-			}
-		} else {
-			++ap_log.free_cnt;
-			if (free_slot == AP_NONE) {
-				free_slot = i; free_smr = v; free_s2cr = c;
-				ap_log.free_smr = v; ap_log.free_s2cr = c;
-			}
-			if (!v && (c == 0 || c == 0x10000u || c == 0x20000u) && clean_slot == AP_NONE) {
-				clean_slot = i; clean_smr = v; clean_s2cr = c;
-			}
+		} else if (!ap_log.free_cnt++) {
+			ap_log.free_smr = v;
+			ap_log.free_s2cr = c;
 		}
-	}
-	if (!ap_log.matches) {
-		if (clean_slot != AP_NONE) {
-			ap_log.slot = clean_slot; ap_log.smr = clean_smr; ap_log.s2cr = clean_s2cr;
-		} else if (free_slot != AP_NONE) {
-			ap_log.slot = free_slot; ap_log.smr = free_smr; ap_log.s2cr = free_s2cr;
+		if (ap_covers(v)) {
+			++ap_log.matches;
+			ap_log.slot = i; ap_log.smr = v; ap_log.s2cr = c;
+			ap_log.bank = !(c & 0x30000u) ? b : AP_NONE;
+		} else if (!v && (c == 0 || c == 0x10000u || c == 0x20000u) && ap_log.slot == AP_NONE) {
+			ap_log.slot = i; ap_log.smr = v; ap_log.s2cr = c;
 		}
 	}
 	if (ap_log.matches) {
@@ -1942,6 +1937,11 @@ tb322fc_usb_early_init(void)
 		deadline = ticks() + (uint64_t)seconds * freq;
 	}
 	panic_armed = PE_parse_boot_argn("tb322fc-panic-fastboot", &v, sizeof(v)) && v == 1;
+	/* Opt in only from a bound Y900 profile. Respect the original explicit
+	 * fastboot diagnostics and watchdog deadline if either was requested. */
+	v = 0;
+	panic_selector = PE_parse_boot_argn("tb522fu-panic-selector", &v, sizeof(v)) &&
+	    v == 1 && !panic_armed && !deadline;
 	v = 0;
 	/* Keepalive pets the firmware handoff watchdog when tb322fc-wdog-keepalive=1 is set;
 	 * when autoreset=<s> is also present, deadline still bounds the run. */
@@ -1975,8 +1975,9 @@ tb322fc_usb_early_init(void)
 	} else {
 		active = 1;
 		ring_puts("Y9NCM: USB initialized, awaiting link\r\n");
-		snprintf(msg, sizeof(msg), "USB NCM ready (dma_phys=0x%llx, panic_fb=%u, wait=%us)\n",
-		    (unsigned long long)dma_phys, panic_armed, panic_wait);
+		snprintf(msg, sizeof(msg), "USB NCM ready (dma_phys=0x%llx, panic_fb=%u, selector=%u, wait=%us)\n",
+		    (unsigned long long)dma_phys, panic_armed, panic_selector,
+            (panic_selector && panic_wait < 45u) ? 45u : (panic_wait > 8u ? panic_wait : 8u));
 		fb_puts_panic(msg);
 	}
 	ring_puts(deadline ? "ELDEN_USB: autoreset armed\r\n" : "ELDEN_USB: no autoreset\r\n");
@@ -2088,9 +2089,9 @@ tb322fc_usb_thread_start(void)
 	if (!capture) {
 		return;
 	}
-	printf("ELDEN_USB: %s%s; autoreset %s; panic-fastboot %u; keepalive %u\n",
+	printf("ELDEN_USB: %s%s; autoreset %s; panic-fastboot %u; panic-selector %u; keepalive %u\n",
 	    hw_err ? "unavailable: " : "NCM gadget active", hw_err ? hw_err : "",
-	    deadline ? "armed" : "off", panic_armed, keepalive);
+	    deadline ? "armed" : "off", panic_armed, panic_selector, keepalive);
 	if (kernel_thread_start(worker, NULL, &t) == KERN_SUCCESS) {
 		thread_deallocate(t);
 	} else {
@@ -2109,7 +2110,7 @@ tb322fc_usb_panic(void)
 	}
 	(void)ml_set_interrupts_enabled(FALSE);
 	tb322fc_diag_draw();
-	if (!capture || !(panic_armed || deadline)) {
+	if (!capture || !(panic_armed || panic_selector || deadline)) {
 		return;
 	}
 	in_reset = 1;
@@ -2118,10 +2119,15 @@ tb322fc_usb_panic(void)
 	}
     /* Keep the display visible. No polling a DMA owner from a panic. */
     uint32_t hold = panic_wait > 8 ? panic_wait : 8;
+    if (panic_selector && hold < 45u) hold = 45u;
     for (unsigned i = 0; i < hold; i++) {
         pet_due();
         spin_us(1000000);
     }
+	/* SYSTEM_RESET returns only on failure. No slot/GPT changes, filesystem
+	 * writes or automatic reinstall. A rejected call falls back to the old
+	 * diagnostic reset path. A held user key can still select the menu. */
+	if (panic_selector) (void)smc4(ELDEN_PSCI_RESET, 0, 0, NULL);
 	(void)smc4(ELDEN_PSCI_RESET2, ELDEN_RESET_BOOTLOADER, 2, NULL);
 	(void)smc4(ELDEN_PSCI_RESET, 0, 0, NULL);
 }

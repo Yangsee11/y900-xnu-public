@@ -214,6 +214,19 @@ def build_mojito_gpu() -> list[Path]:
         src = a830_dir / name
         # The Adreno OS table alone gets a board-scoped SPI hook.
         flags = common_flags + (["-Darmcpu_spi_attach=mojito_a830_spi_attach"] if name == "Adreno830Start.cpp" else [])
+        if name == "Adreno830Start.cpp":
+            flags.append("-Dadreno830_status_queue=mojito_a830_status_queue")
+        if name == "NativeAdrenoPublish.cpp":
+            # Use the pinned driver's own acquire-load in the same translation
+            # unit. Do not infer permanent loss from an absent query or timeout.
+            if src.read_text().count("bool lost() {return __atomic_load_n(&g.lost,__ATOMIC_ACQUIRE)!=0;}") != 1:
+                raise SystemExit("A830 terminal loss source mismatch")
+            provider = output / name
+            provider.write_text(
+                '#include "' + src.resolve().as_posix() + '"\n'
+                'extern "C" bool mojito_a830_display_lost(void);\n'
+                'extern "C" bool mojito_a830_display_lost(void) {return lost();}\n')
+            src = provider
         jobs.append((cxx_record, src, output / (src.stem + ".o"), flags, False))
 
     for rel in PLATFORM:

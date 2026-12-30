@@ -1,4 +1,4 @@
-name: Mojito revAR6 USB SMMU free-slot fix
+name: Mojito revAR7 separate volatile and persistent Data
 
 on:
   workflow_dispatch:
@@ -54,7 +54,8 @@ jobs:
           f4787397721eb42f557c3720354f617f2acb1e2d35de26462d95e7a6c464be40  configs/mojito_macos_defconfig
           f95ba0204d0a768b718a98e6746f05b8a52e4c3586aec25e17b59f7926d6d7dc  package/Tb322fcA830/MojitoA830Policy.hpp
           bd513352bb8e4dca6c38426a2a0581056a67d6762d52d39861c3df35fe6e59d2  package/Tb322fcA830/Tb322fcA830.h
-          365cbab7f9b620e8d9b87712dfa51ac12e2211188bbd50ef22fa5ad43095e257  package/Tb322fcA830/Tb322fcA830Accel.cpp
+          6badc20e9f7ae4adcedc79a4c8851ba6ea3cc3e25044a705be390d1e55a5b142  package/Tb322fcA830/Tb322fcA830Accel.cpp
+          9f3e43147a76ea508e33df36cd0b2f8bc28bc8daa23a943522dbe8402b742709  package/Tb322fcA830/MojitoGpuProof.inc
           e62513b742133fbe163c40eb9355f6bfa3cee338826e3190cf28b14ed61edecc  package/Tb322fcA830/Tb322fcA830Board.cpp
           38942da2603d3041af035b47896f64645fb7c33e2c964eab87719f7831393a10  package/Tb322fcA830/Tb322fcA830Start.cpp
           1174a393b66a901e6e80e4cb049b24e555090e5876ae6e53f2657b9a4495f945  package/Tb322fcA830/Tb322fcGpuFirmwarePins.h
@@ -62,11 +63,11 @@ jobs:
           f6fd587f006f5a069b4938e2d98ba13e0c653881d2032886925ae7765285ffc4  package/Tb322fcArmCpu/ArmCpu.cpp
           a0520c38524f4bf3df27bfd519d80d8a90b212ef420bac8da94168b08905eca5  package/Tb322fcGopDisplay/GopDisplaySupport.cpp
           8734657e56af7b6487abed035b773acba43faa4b4299d06ec44cab7d75e6d37e  package/Tb322fcGopDisplay/MojitoCoverage.hpp
-          4dda9af27f1d50ef319dfff8b31f32f2517d12ca1c24cc9e7aa1bca560fb85fb  package/Tb322fcGopDisplay/MojitoFrameProbe.inc
-          2cb014c2a38523dced8e2e8c20a0fe1f5b29d38bedbfb59b48a92dbfa09b0c49  package/Tb322fcMacos27Services/Macos27Services.cpp
+          ada544aaf9c92a49a7b39c94f8166f1fc78d9a6ff7fe4d1effc8eaeccf9c5dd2  package/Tb322fcGopDisplay/MojitoFrameProbe.inc
+          5362011f0fd40f9cf82b8010ab478d7fa3c6ee17837810d6f4ed06d72ba4ceba  package/Tb322fcMacos27Services/Macos27Services.cpp
           b44b6d0b9e5f370326fb1a31ad7a85c8dac530f0f8ce6d87b7ba360f62274530  package/Tb322fcMacos27Services/Tb322fcAddonFw.cpp
-          152803ec23d53f71ba525c305d8471f5ff951353247848dcf03d4b06a2c9f73b  scripts/build-tb322fc-a830.py
-          a81ece292a0b73db00db39c5efb96849b7a4327811549471da54844052a33662  scripts/build-tb322fc-gop-display.py
+          e552ee270c9cf1d62a81d2b5e685deb36bf7f09c9ca8ebe9bffc41db0e53e2e7  scripts/build-tb322fc-a830.py
+          66cbe2990c2206c8fef183d2a2a83da8090b7e38bae141b586753feab9f36034  scripts/build-tb322fc-gop-display.py
           0e8a60bf9fd1e0b7d1a1c32e2ddbca2d8b0f53ef2fd77c98e8358dfa0f8efd54  scripts/build-tb322fc-macos27-services.py
           0e839b1859384c13cbfcb3a071f22fd269180758bb4e3986914c04c98642b79d  scripts/legacy-display-26C5035r.json
           67131cddee01f3a3200b6165ec51145cc3efdcefc262d15212102201d52ad7bc  scripts/tb322fc_archive_util.py
@@ -77,7 +78,7 @@ jobs:
           d129d74b92ab088f2c6d531d180897ad9640a90afaa635c3bfc1b4ce4bfd5e92  package/Tb322fcUsbCdc/Dwc3.h
           c3b5bc2960852a3a6e3c7cae1f52486e21fd6115e925a3353e10214792ce88fb  package/Tb322fcUsbCdc/LICENSE.PianoDwc3
           1f65e2c6493527ef5f66b894494f679883589f7e1ec0923acb9cfad3425e6498  package/Tb322fcUsbCdc/Y9Net.c
-          093f7dd235a51e84c03f89c3609d4bd3a67b78efd6bc478e70dd94457802cc9e  package/Tb322fcUsbCdc/tb322fc_usb_console.c
+          2ace7cf1b8c7f0bc43882275f12070ebaa64de44bac5c2fc784dbce32fd2e02b  package/Tb322fcUsbCdc/tb322fc_usb_console.c
           e125757718458df8a608a82f037be4d7f022874395fd0fc66793dd1f1d01b224  scripts/build-tb322fc-usb-cdc.py
           25c2fce3a2cfcdf862fc7131a3980b8e418b6253cd52fc7c8ae36b844e2c10e1  patches/xnu/core/0015-tb322fc-panic-diagnostics.patch
           5e7bb84181bf046587e2e2341cf1ce801f751135b254bb14f92d08f55f96b832  patches/xnu/core/series
@@ -100,13 +101,13 @@ jobs:
           520eb3c65c92706ade21a08d07afe4f55b8e1279e5fc78f4f31c07db6a064f33  package/MojitoTouch/Tb322fcHidSlots.h
           759f93ea61c3ad66837d51ecbdfa9dac22d549e45d3f560db528adc346b59580  patches/xnu/core/0017-tb522fu-early-caller.patch
           bd1c4923c2a6c887f1defab3e19ffd5f757d6293f336dde000e0e0c631210a71  package/MojitoTouch/MojitoDisplayGate.hpp
-          61cf095fb9e9e01a678008b53afd4571ea68cf0b6daab3a35f47c8ceb5f693de  patches/xnu/core/0018-tb522fu-input-ready.patch
+          3c3bbce7070af4104b9f3689f405e7a55d6f8e284477ab42431e834ababfc242  patches/xnu/core/0018-tb522fu-input-ready.patch
           40972177fd2e38485f4517aa5633882e83d858fdd38dbaecf334cda5492de745  package/Tb322fcUfs/EldenBuildConfig.h
           908b1aed47861b4887d6891ce446fd86f0927c1f71716ff08012b2a1dec2824d  package/Tb322fcUfs/EldenDataWindow.h
           2614a03bbf0a3eae66db98862d9ba46ec0c70c7b809b0467c1ee529641124f87  package/Tb322fcUfs/NativeUfs.cpp
           8a8bc0ca62d9b088713bd373b4dcbd367f8e0632c771c12e0982d3c6a072ae4d  package/Tb322fcUfs/RootCommands.h
           fb6a14f6a9ef69e198d4422d348cca60945d7eb48f9a4ef27b8e656dfe42895e  package/Tb322fcUfs/RootLayout.h
-          ae100f97c5f39b458a5c5da1200f04afab8a7fff3cdf1086e14de85c72b1c49e  scripts/build-tb322fc-source-storage.py
+          aeb468884382f3aca8704ee18c927f19114c2ce97e968f1a11bd0c2cc7189f7a  scripts/build-tb322fc-source-storage.py
           0591ec9e35a8265dd0c29be27ea1544c3caea80587b7ba0939b59aca727bf67e  tools/ci_package.py
           5172cca8adaf4b17791bd739bf3175fdb909fca822f95ecf6b98464b132940d3  tools/tb322fc_bootargs.py
           PINS
@@ -229,9 +230,9 @@ jobs:
           require(report["owned_slots"] == sorted(json.loads(abi.read_bytes())["methods"].values()) and 461 in report["owned_slots"], "display callback")
           for name, markers in {
               "libTb322fcSourceStorage.a": [b"GPT mirror header mismatch", b"unexpected Mojito Android or unixnu partition geometry"],
-              "libTb322fcGopDisplay.a": [b"y9t\0", b"Y9T info ms=", b"Y9T rgb ms=", b"Y9T send ms=", b"Y9V coverage frame=", b"MojitoDiag", b"v=2 ms="],
-              "libTb322fcMacos27Services.a": [b"Y9V KMD rc=", b"Y9V GPU rc=", b"Y9V graphics choice=", b"firmware/gen80000_zap.mbn", b"NativeAdrenoGpuPublished", b"NativeAdrenoMetalDevice", b"AGXAccelerator", b"Y9 NVT ready", b"Mojito Touch Pointer", b"_mojito_touch_start", b"Y9 NVT display gate passed path=%u", b"_tb522fu_desktop_running", b"_tb522fu_touch_note", b"TB322FC HidDevice: init failed"],
-              "libTb322fcUsbCdc.a": [b"mjuc\0", b"Y9USB t=", b"Y9USB s=", b"Y9LINK ", b"Y9NCM t=", b"_tb522fu_ncm_service", b"Y9SMMU matches=", b"Y9C1 i=", b"Y9RCG i=", b"Y9C2 i=", b"qs=%x/%x/%x", b"usb-session-readback", b"Y9RAIL mask=", b"Y9PHY apid=", b"usb-not-idle\0", b"usb-disabled\0", b"_tb322fc_diag_begin", b"_tb322fc_diag_putc", b"_tb322fc_diag_bindfs", b"_tb522fu_diag_early", b"_tb522fu_touch_phase", b"_tb522fu_exception_location", b"_tb522fu_touch_note"]
+              "libTb322fcGopDisplay.a": [b"_mojito_a830_display_lost", b"_mojito_gpu_publish", b"y9t\0", b"Y9T info ms=", b"Y9T rgb ms=", b"Y9T send ms=", b"Y9V coverage frame=", b"MojitoDiag", b"v=2 ms="],
+              "libTb322fcMacos27Services.a": [b"MojitoGpuProof", b"_mojito_a830_display_lost", b"_mojito_gpu_publish", b"Y9V KMD rc=", b"Y9V GPU rc=", b"Y9V graphics choice=", b"firmware/gen80000_zap.mbn", b"NativeAdrenoGpuPublished", b"NativeAdrenoMetalDevice", b"AGXAccelerator", b"Y9 NVT ready", b"Mojito Touch Pointer", b"_mojito_touch_start", b"Y9 NVT display gate passed path=%u", b"_tb522fu_desktop_running", b"_tb522fu_touch_note", b"TB322FC HidDevice: init failed"],
+              "libTb322fcUsbCdc.a": [b"tb522fu-panic-selector", b"mjuc\0", b"Y9USB t=", b"Y9USB s=", b"Y9LINK ", b"Y9NCM t=", b"_tb522fu_ncm_service", b"Y9SMMU matches=", b"Y9C1 i=", b"Y9RCG i=", b"Y9C2 i=", b"qs=%x/%x/%x", b"usb-session-readback", b"Y9RAIL mask=", b"Y9PHY apid=", b"usb-not-idle\0", b"usb-disabled\0", b"_tb322fc_diag_begin", b"_tb322fc_diag_putc", b"_tb322fc_diag_bindfs", b"_tb522fu_diag_early", b"_tb522fu_touch_phase", b"_tb522fu_exception_location", b"_tb522fu_touch_note"]
           }.items():
               data = (out / "archives" / name).read_bytes()
               require(all(v in data and v in actual for v in markers), "missing revAR markers in " + name)
@@ -247,13 +248,13 @@ jobs:
           require(not any(p.is_symlink() for p in nodes) and all(p.is_file() or p.is_dir() for p in nodes), "links or special files")
           require({p.relative_to(out).as_posix() for p in nodes if p.is_file()} == expected and len(expected) == 9, "unexpected artifact files")
           require(sum(f.stat().st_size for f in nodes if f.is_file()) < 80*1024*1024, "artifact too large")
-          for marker in (b"MojitoData: ready before publication", b"MojitoData: refused before publication"):
+          for marker in (b"MojitoData: ready before publication", b"MojitoData: refused before publication", b"MojitoData: volatile flat 2GiB, persistent store closed"):
               require(marker in actual and marker in (out / "archives/libTb322fcSourceStorage.a").read_bytes(), "missing early Data attach")
-          for marker in (b"Setup Assistant", b"loginwindow", b"Y9 NVT display gate passed path=%u"):
+          for marker in (b"Setup Assistant", b"Language Chooser", b"loginwindow", b"Y9 NVT display gate passed path=%u", b"tb522fu-panic-selector"):
               require(marker in actual, "missing pre-desktop input route")
           for marker in (b"MojitoBoot", b"MojitoAccelRegistered", b"Mojito Setup Controls", b"y9k"):
               require(marker in actual, "missing board feature")
-          print("Verified revAR6 native link", len(actual), digest(kernel))
+          print("Verified revAR7 native link", len(actual), digest(kernel))
           PY
       - name: Seal the validated output to the local recipient
         env:

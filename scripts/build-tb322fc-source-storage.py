@@ -102,9 +102,41 @@ def prepare_mojito_ramblock(source: Path, output: Path) -> Path:
             marker = "  online = true;\n  native_ram_block_ready = 1;"
             if text.count(marker) != 1:
                 raise SystemExit("RamBlock registration changed")
+            # Two disjoint DarwinBoot handoffs. Flat memory remains owned by this
+            # disk. It must never open the persistent window during later matching.
+            before = "  uint64_t logical=bytes;"
+            if text.count(before) != 1:
+                raise SystemExit("RamBlock input guard source mismatch")
+            text = text.replace(before, """  {
+    uint32_t mode = ~0u, other = 0;
+    if (!PE_parse_boot_argn("data-persist", &mode, sizeof mode) ||
+        PE_parse_boot_argn("data-reset", &other, sizeof other) ||
+        PE_parse_boot_argn("data-store-replace", &other, sizeof other) ||
+        PE_parse_boot_argn("sheng-data-reset", &other, sizeof other) ||
+        PE_parse_boot_argn("boot-payload-release", &other, sizeof other) ||
+        PE_parse_boot_argn("log", &other, sizeof other) ||
+        PE_parse_boot_argn("log-reserve", &other, sizeof other)) return false;
+    const bool hasFua = PE_parse_boot_argn("data-fua", &other, sizeof other);
+    if (packedInput) {
+      if (mode != 2 || !hasFua || other != 1) return false;
+    } else {
+      if (mode != 0 || hasFua || bytes != (2ULL << 30)) return false;
+      storeAttached = true;
+    }
+  }
+""" + before)
+            layout = "    if(!ramPackedLayout(memory,bytes,&logical))return false;"
+            if text.count(layout) != 1:
+                raise SystemExit("RamBlock packed layout changed")
+            text = text.replace(layout, layout + "\n    if (logical != (205ULL << 30)) return false;")
             # UFS start and root discovery finish synchronously before the Data service starts.
             # A failed attach must stop here, before APFS gets a chance to cache the seed's old superblock.
-            text = text.replace(marker, """  if (isBig) {
+            text = text.replace(marker, """  if (!packedInput) {
+    if (isBig || !memory || sparse.pages || !storeAttached || direct || writeBack ||
+        overlay.active || logical != (2ULL << 30)) return false;
+    IOLog("MojitoData: volatile flat 2GiB, persistent store closed\\n");
+  } else {
+    if (!isBig) return false;
     if (logical != (205ULL << 30) || discardRequested() || !fuaRequested()) return false;
     attachStore();
     if (!direct || directFailed || writeBack || !overlay.active || overlay.readOnly ||
@@ -124,8 +156,6 @@ def prepare_mojito_ramblock(source: Path, output: Path) -> Path:
             # Stop I/O and synchronization after a failed store command, including
             # operations that were sleeping on the staging or bitmap locks.
             for before, after in (
-                ('  if (isBig) {\n    if (logical != (205ULL << 30)',
-                 '  if (!packedInput || !isBig) return false;\n  {\n    if (logical != (205ULL << 30)'),
                 ('    if (!writeBack) return kIOReturnSuccess;',
                  '    if (__atomic_load_n(&directFailed, __ATOMIC_ACQUIRE)) return kIOReturnIOError;\n    if (!writeBack) return kIOReturnSuccess;'),
                 ('  if (write && __atomic_load_n(&directFailed, __ATOMIC_ACQUIRE)) return kIOReturnIOError;',
@@ -148,7 +178,17 @@ def prepare_mojito_ramblock(source: Path, output: Path) -> Path:
                 if text.count(before) != 1:
                     raise SystemExit("Mojito Data guard source mismatch")
                 text = text.replace(before, after)
-            if hashlib.sha256(text.encode()).hexdigest() != "2d8045ab5407cfb139a6d97d2db09300b0e8fcedfeafd0f68e8ff64e8e09798f":
+            # Latch failures across seed reads. Sample the bitmap count under bitLock.
+            for before, after in (
+                ('    const IOReturn result = directReadWrite(', '    IOReturn result = directReadWrite('),
+                ('    if (result) __atomic_fetch_add(&native_ram_block_failures, 1, __ATOMIC_RELAXED);\n    IOLockLock(gate);', '    IOLockLock(gate);\n    // An immutable seed read can have copied bytes without touching the\n    // store while a different request failed. Check at completion as well.\n    // Never return those bytes as valid. Keep confirmed FUA write counts.\n    if (!out && __atomic_load_n(&directFailed, __ATOMIC_ACQUIRE)) {\n      result = kIOReturnIOError;\n      done = 0;\n    }\n    if (result) __atomic_fetch_add(&native_ram_block_failures, 1, __ATOMIC_RELAXED);'),
+                ('      IOLockUnlock(disk->bitLock);', '      if (ok) native_data_persist_present = disk->overlay.present;\n      IOLockUnlock(disk->bitLock);'),
+                ('    native_data_persist_present = overlay.present;\n    // Write back:', '    // Write back:'),
+            ):
+                if text.count(before) != 1:
+                    raise SystemExit("Mojito direct completion source mismatch")
+                text = text.replace(before, after)
+            if hashlib.sha256(text.encode()).hexdigest() != "a7e63494266ec81baeedb3c3a79e3b7414893befacf424469201acedffecb41c":
                 raise SystemExit("Mojito Data guard digest changed")
         elif name == "PersistOverlay.h":
             old = "      for (uint64_t b = 0; b < bb; ++b) if (!ops.read (1 + b, 1, bitmap + b * kBlock)) return Open::Failed;"

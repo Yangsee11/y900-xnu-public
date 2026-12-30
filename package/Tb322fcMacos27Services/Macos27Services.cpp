@@ -16,6 +16,7 @@
 
 #include "../Tb322fcA830/MojitoA830Policy.hpp"
 extern "C" void native_tb322fc_a830_start(void);
+extern "C" void mojito_gpu_soft_registered(void);
 extern "C" void mojito_touch_start(void);
 extern kmod_info_t g_kernel_kmod_info;
 extern "C" void tb322fc_aks_meta_init(void) __asm__("__GLOBAL__sub_I_NativeKeyStoreEvents.cpp");
@@ -106,6 +107,7 @@ bool startSoftGpu(IOService *resources)
         return false;
     }
     __atomic_store_n(&gSoftGpuRegistered, 1u, __ATOMIC_RELEASE);
+    mojito_gpu_soft_registered();
     return true;
 }
 

@@ -1075,6 +1075,57 @@ OSDefineOperatorMethods(NativeLegacyDisplay)'''
         if text.count(before) != 1:
             raise SystemExit('NativeLegacyDisplay.cpp perf patch anchor changed: ' + before.split('\n')[0])
         text = text.replace(before, after, 1)
+    # Preserve the short-frame path and all retirement and cancellation
+    # semantics. Avoid 5,000 poll requests/s in a long A830 wait. No timeout
+    # here is permission to read an unfinished surface or re-use a live one.
+    poll = "            fenceTimer->setTimeoutUS(200);"
+    if text.count(poll) != 1:
+        raise SystemExit("Unknown GOP fence polling path")
+    text = text.replace(poll, "            fenceTimer->setTimeoutUS(ns >= 250000000ull ? 4000u : (ns >= 34000000ull ? 1000u : 200u));", 1)
+    # Acquire a timer before advertising asynchronous transfers and stop on terminal loss.
+    for before, after in (
+        ("""extern "C" bool native_adreno_fences(uint32_t *submitted,uint32_t *retired) __attribute__((weak_import));""", """extern "C" bool mojito_a830_display_lost(void);
+extern "C" bool native_adreno_fences(uint32_t *submitted,uint32_t *retired) __attribute__((weak_import));"""),
+        ("""        if(!startDisplay(provider))return false;""", """        if(!startDisplay(provider))return false;
+        // Acquire the hardware transfer timer before advertising a layer.
+        // The synchronous software backend needs no fence source.
+        if(tbGopFenceWaitEnabled() && !fenceTimer) {
+            IOWorkLoop *loop=getWorkLoop();
+            IOTimerEventSource *timer=loop?IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::fenceFired):nullptr;
+            if(!timer || loop->addEventSource(timer)!=kIOReturnSuccess) {
+                OSSafeReleaseNULL(timer);
+                IOLog("Y9G fence source unavailable, refusing asynchronous transfer\\n");
+                if(logicalPM){PMstop();logicalPM=false;}
+                primary=false;native_legacy_parent_stop(this,provider);OSSafeReleaseNULL(bootMapping);
+                return false;
+            }
+            fenceTimer=timer;
+        }"""),
+        ("""        if(!fenceTimer) {
+            IOWorkLoop *loop=getWorkLoop();
+            IOTimerEventSource *timer=loop?IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::fenceFired):nullptr;
+            if(timer && loop->addEventSource(timer)==kIOReturnSuccess)fenceTimer=timer;
+            else OSSafeReleaseNULL(timer);
+        }
+""", """"""),
+        ("""        if(fenceTimer && tbGopFenceWaitEnabled() && !gpuWrote(request)){transferred=true;return;}""", """        if(tbGopFenceWaitEnabled()) {
+            if(!fenceTimer){native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;}
+            if(!gpuWrote(request)){transferred=true;return;}
+        }"""),
+        ("""            if(!known && detail[2]==0 && !fenceCaptured){fenceFor=nullptr;return true;}""", """            // The A830 global loss latch lasts through this boot. A missing
+            // query before registration or during recovery is a different state.
+            // Keep ownership with the display family until cancellation or stop.
+            if(!known && mojito_a830_display_lost()) {
+                disarmFenceWatch();
+                if(fenceTimer)fenceTimer->cancelTimeout();
+                native_legacy_transfer_observed(kIOReturnNotReady,request,0);
+                return false;
+            }
+            if(!known && detail[2]==0 && !fenceCaptured){fenceFor=nullptr;return true;}"""),
+    ):
+        if text.count(before) != 1:
+            raise SystemExit("Mojito fence guard source mismatch")
+        text = text.replace(before, after, 1)
     # Refuse an upstream drift that revives direct scanout or drops DisplayID.
     for anchor in ('if(valid)publishDisplayContainer(width,height);',
                    'setProperty("NativeDisplayEDID",data);',
@@ -1123,6 +1174,35 @@ OSDefineOperatorMethods(NativeLegacyDisplay)'''
         if text.count(before) != 1:
             raise SystemExit('Mojito frame probe anchor changed: ' + before.splitlines()[0])
         text = text.replace(before, after, 1)
+    # Y900 opaque scanout. No extra mapping, inter-frame state, or device reads.
+    scalar = """        for(uint32_t x=0;x<width;++x) {
+            const uint64_t p=in[x];
+            const uint32_t r=uint32_t(p)&0xffff,g=uint32_t(p>>16)&0xffff,b=uint32_t(p>>32)&0xffff;
+            const uint32_t rv=(r&0x8000)?0:table[r],gv=(g&0x8000)?0:table[g],bv=(b&0x8000)?0:table[b];
+            out[x]=0xff000000u|(rv<<16)|(gv<<8)|bv;
+        }"""
+    grouped = """        // This conversion forces opaque alpha. Reuse only same-row RGB operands.
+        // Every pixel still reaches its own volatile 32-bit destination store.
+        const auto color=[table](uint64_t p) -> uint32_t {
+            const uint32_t r=uint32_t(p)&0xffff,g=uint32_t(p>>16)&0xffff,b=uint32_t(p>>32)&0xffff;
+            const uint32_t rv=(r&0x8000)?0:table[r],gv=(g&0x8000)?0:table[g],bv=(b&0x8000)?0:table[b];
+            return 0xff000000u|(rv<<16)|(gv<<8)|bv;
+        };
+        uint32_t x=0;
+        for(;width-x>=4u;x+=4u) {
+            const uint64_t a=in[x],b=in[x+1],c=in[x+2],d=in[x+3];
+            const uint32_t first=color(a);
+            out[x]=first;
+            if((((a^b)|(c^d)|(a^c)) & 0x0000ffffffffffffULL)==0) {
+                out[x+1]=first; out[x+2]=first; out[x+3]=first;
+            } else {
+                out[x+1]=color(b); out[x+2]=color(c); out[x+3]=color(d);
+            }
+        }
+        for(;x<width;++x)out[x]=color(in[x]);"""
+    if text.count(scalar) != 1:
+        raise SystemExit("Mojito RGhA row changed")
+    text = text.replace(scalar, grouped, 1)
     return text
 
 
@@ -1269,10 +1349,10 @@ def main():
         objects.append(obj)
 
     # No definition and no reference to any original class symbol may survive.
-    undefined = subprocess.check_output(['xcrun', 'nm', '-gU', *map(str, objects)], text=True)
+    global_symbols = subprocess.check_output(['xcrun', 'nm', '-g', *map(str, objects)], text=True)
     for original in ('IOMobileFramebufferLegacy', 'IOMobileFramebuffer', 'IOAVElement',
                      'native_legacy_surface_create', 'native_legacy_surface_allocate'):
-        if original in undefined:
+        if original in global_symbols:
             raise SystemExit(f'Archive references an original family symbol: {original}')
     defined = subprocess.check_output(['xcrun', 'nm', '-g', '-U', '-n', *map(str, objects)], text=True)
     for symbol in ('__ZTV19NativeLegacyDisplay', '__ZN19NativeLegacyDisplay10gMetaClassE',

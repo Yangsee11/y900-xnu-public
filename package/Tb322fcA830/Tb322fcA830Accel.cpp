@@ -11,6 +11,8 @@
 #include <string.h>
 
 #include "NativeAdrenoPublish.h"
+#include <libkern/libkern.h>
+#include "MojitoGpuProof.inc"
 
 extern "C" void proc_selfname(char *, int);
 extern "C" const OSMetaClass *native_tb322fc_a830_accel_parent(void);
@@ -74,6 +76,7 @@ bool AGXAccelerator::start(IOService *provider)
     setProperty("NativeAdrenoCoherentImports", (unsigned long long)native_adreno_coherent_imports(), 32);
     setProperty(NativeAdrenoImportCleanKey, 1ULL, 32);
     registerService();
+    mojito_gpu_proof::registered(mojito_gpu_proof::kA830);
     printf("TB322FC A830: registered AGXAccelerator on %s (MetalPluginName=NativeAdrenoMetal, coherent=%u)\n",
            provider->getName(), native_adreno_coherent_imports());
     return true;

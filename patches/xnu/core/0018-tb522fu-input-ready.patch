@@ -20,7 +20,7 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
 diff --git a/bsd/kern/kern_proc.c b/bsd/kern/kern_proc.c
 --- a/bsd/kern/kern_proc.c
 +++ b/bsd/kern/kern_proc.c
-@@ -1812,6 +1812,39 @@
+@@ -1812,6 +1812,42 @@
  	return &p->p_comm[0];
  }
  
@@ -39,6 +39,8 @@ diff --git a/bsd/kern/kern_proc.c b/bsd/kern/kern_proc.c
 +		    p->p_stat == SSTOP || proc_is_shadow(p)) {
 +			continue;
 +		}
++		/* Language Chooser fills all 16 bytes of p_comm. A longer
++		 * name can share that prefix, so require the complete long name. */
 +		const char *n = proc_best_name(p);
 +		if (strncmp(n, "WindowServer", sizeof("WindowServer")) == 0) {
 +			bits |= 1u;
@@ -48,7 +50,8 @@ diff --git a/bsd/kern/kern_proc.c b/bsd/kern/kern_proc.c
 +			bits |= 4u;
 +		} else if (strncmp(n, "loginwindow", sizeof("loginwindow")) == 0) {
 +			bits |= 8u;
-+		} else if (strncmp(n, "Setup Assistant", sizeof("Setup Assistant")) == 0) {
++		} else if (strncmp(n, "Setup Assistant", sizeof("Setup Assistant")) == 0 ||
++		    strncmp(p->p_name, "Language Chooser", sizeof("Language Chooser")) == 0) {
 +			bits |= 16u;
 +		}
 +	}
